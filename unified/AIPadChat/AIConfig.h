@@ -17,6 +17,7 @@ typedef enum {
 @property (nonatomic, copy) NSString *reasoningEffort;
 @property (nonatomic, assign) BOOL webSearchEnabled;
 @property (nonatomic, assign) BOOL imageGenerationEnabled;
+@property (nonatomic, assign) BOOL toolsEnabled;
 
 // Appearance (ported from LegacyGPT themes)
 @property (nonatomic, assign) NSInteger themeId;

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build jailbreak-installable IPAs for iPad mini 1 (A1455, armv7, iOS 9.3.5):
 #   1. LegacyGPT 3.0 with native in-app CORS bypass (armv7)
-#   2. AIPadChat Unified 2.0: native Objective-C client (fork of AIPadChat) with
+#   2. AIPadChat Unified 2.1: native Objective-C client (fork of AIPadChat) with
 #      streaming, markdown, reasoning display, history, images, model list,
 #      reasoning effort, 5 themes and 4 font sizes. armv7, min iOS 6.0, ldid fake-signed.
 set -euo pipefail
@@ -102,8 +102,8 @@ python3 "$ROOT/scripts/pack_legacygpt.py" \
   "$WORK/lg/base.ipa" "$WORK/lg/index_v3.html" "$WORK/lg/LegacyGPT" "$LG_OUT"
 ls -l "$LG_OUT"
 
-# ----------------------------------------------------- AIPadChat Unified 2.0
-section "2/2 AIPadChat Unified 2.0 from source (armv7, iOS 6.0+)"
+# ----------------------------------------------------- AIPadChat Unified 2.1
+section "2/2 AIPadChat Unified 2.1 from source (armv7, iOS 6.0+)"
 UNIFIED_DIR="$ROOT/unified"
 SRC_DIR="$UNIFIED_DIR/AIPadChat"
 rm -rf "$WORK/unified"
@@ -147,7 +147,7 @@ else
   echo "WARN: no icon master at $ICON_MASTER"
 fi
 
-UNIFIED_OUT="$DIST/AIPadChat-Unified-2.0-armv7.ipa"
+UNIFIED_OUT="$DIST/AIPadChat-Unified-2.1-armv7.ipa"
 (cd "$UB" && COPYFILE_DISABLE=1 zip -qry "$UNIFIED_OUT" Payload)
 ls -l "$UNIFIED_OUT"
 
@@ -170,14 +170,14 @@ VERIFY_TXT="$DIST/verify.txt"
   strings "$LG_BIN" | grep -E "LGCORSHandled|Access-Control-Allow-Origin|lg_register_cors_protocol" | sort -u || true
 
   echo
-  echo "== AIPadChat Unified 2.0 IPA =="
+  echo "== AIPadChat Unified 2.1 IPA =="
   unzip -l "$UNIFIED_OUT"
   UBIN="$WORK/verify/unified/Payload/AIPadChat.app/AIPadChat"
   echo "--- Unified binary ---"
   file "$UBIN"
   otool -l "$UBIN" | grep -A4 -E "LC_VERSION_MIN_IPHONEOS|LC_BUILD_VERSION" | head -12 || true
   echo "--- Unified embedded markers ---"
-  strings "$UBIN" | grep -E "思考过程|正在输出|AITheme|AIMarkdown|刷新模型列表|重新生成|AIModelsCacheByBase" | sort -u | head -20 || true
+  strings "$UBIN" | grep -E "思考过程|正在输出|AITheme|AIMarkdown|刷新模型列表|重新生成|AIModelsCacheByBase|工具结果|调用工具|calculate|web_search|web_fetch" | sort -u | head -20 || true
   echo "--- Info.plist ---"
   plutil -p "$WORK/verify/unified/Payload/AIPadChat.app/Info.plist" | grep -E "CFBundleIdentifier|CFBundleShortVersionString|CFBundleVersion|MinimumOSVersion|UIViewControllerBasedStatusBarAppearance" || true
 } | tee "$VERIFY_TXT"
@@ -185,7 +185,7 @@ VERIFY_TXT="$DIST/verify.txt"
 section "4/4 SHA256"
 (
   cd "$DIST"
-  shasum -a 256 LegacyGPT-3.0-CORSBypass-armv7.ipa AIPadChat-Unified-2.0-armv7.ipa | tee SHA256SUMS.txt
+  shasum -a 256 LegacyGPT-3.0-CORSBypass-armv7.ipa AIPadChat-Unified-2.1-armv7.ipa | tee SHA256SUMS.txt
 )
 
 echo

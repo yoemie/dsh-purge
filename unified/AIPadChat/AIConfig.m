@@ -27,6 +27,8 @@ static NSString *const AIConfigDefaultsKey = @"AIConfigDefaults";
         shared.fontSizeIndex = fontValue ? [fontValue integerValue] : 1;
         id reasoningValue = [saved objectForKey:@"showReasoning"];
         shared.showReasoning = reasoningValue ? [reasoningValue boolValue] : YES;
+        id toolsValue = [saved objectForKey:@"toolsEnabled"];
+        shared.toolsEnabled = toolsValue ? [toolsValue boolValue] : YES;
     }
     return shared;
 }
@@ -93,6 +95,7 @@ static NSString *const AIConfigDefaultsKey = @"AIConfigDefaults";
     [dict setObject:[NSNumber numberWithInteger:self.themeId] forKey:@"themeId"];
     [dict setObject:[NSNumber numberWithInteger:self.fontSizeIndex] forKey:@"fontSizeIndex"];
     [dict setObject:[NSNumber numberWithBool:self.showReasoning] forKey:@"showReasoning"];
+    [dict setObject:[NSNumber numberWithBool:self.toolsEnabled] forKey:@"toolsEnabled"];
     [[NSUserDefaults standardUserDefaults] setObject:dict forKey:AIConfigDefaultsKey];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
@@ -111,6 +114,7 @@ static NSString *const AIConfigDefaultsKey = @"AIConfigDefaults";
     copy.themeId = self.themeId;
     copy.fontSizeIndex = self.fontSizeIndex;
     copy.showReasoning = self.showReasoning;
+    copy.toolsEnabled = self.toolsEnabled;
     return copy;
 }
 

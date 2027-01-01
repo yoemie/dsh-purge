@@ -3,11 +3,14 @@
 #import "AIConversation.h"
 #import "AIMessage.h"
 #import "AIClient.h"
+#import "AITool.h"
 #import "AIConfig.h"
 #import "AIUtilities.h"
 #import "AITheme.h"
 #import "MessageCell.h"
 #import <QuartzCore/QuartzCore.h>
+
+static const NSInteger AIMaxToolRounds = 5;
 
 @interface ChatViewController ()
 @property (nonatomic, retain) UITableView *tableView;
@@ -30,6 +33,10 @@
 @property (nonatomic, assign) NSInteger pendingRegenerateIndex;
 @property (nonatomic, assign) CGFloat keyboardOverlap;
 @property (nonatomic, assign) BOOL streamReloadPending;
+@property (nonatomic, assign) NSInteger generationToken;
+@property (nonatomic, assign) NSInteger toolRoundCount;
+@property (nonatomic, retain) NSArray *pendingToolCalls;
+@property (nonatomic, assign) NSInteger pendingToolIndex;
 @end
 
 @implementation ChatViewController
@@ -304,6 +311,18 @@
 
 - (void)beginGeneration
 {
+    self.generationToken += 1;
+    self.toolRoundCount = 0;
+    self.pendingToolCalls = nil;
+    self.pendingToolIndex = 0;
+    [self startRequestRoundWithToken:self.generationToken];
+}
+
+- (void)startRequestRoundWithToken:(NSInteger)token
+{
+    if (token != self.generationToken) {
+        return;
+    }
     AIConversation *conversation = [self conversation];
     NSArray *messagesForRequest = [NSArray arrayWithArray:conversation.messages];
     if ([messagesForRequest count] == 0) {
@@ -320,48 +339,172 @@
     [self.client sendMessages:messagesForRequest
                        config:config
                         delta:^(NSString *delta) {
+                            if (token != self.generationToken || !self.sending) {
+                                return;
+                            }
                             assistant.text = [assistant.text stringByAppendingString:delta];
                             assistant.date = [NSDate date];
                             [self scheduleStreamReload];
                         }
                     reasoning:^(NSString *delta) {
+                        if (token != self.generationToken || !self.sending) {
+                            return;
+                        }
                         assistant.reasoning = [assistant.reasoning stringByAppendingString:delta];
                         assistant.date = [NSDate date];
                         [self scheduleStreamReload];
                     }
                         image:^(NSString *base64Image) {
+                            if (token != self.generationToken || !self.sending) {
+                                return;
+                            }
                             assistant.imageBase64 = base64Image;
                             assistant.imageMimeType = @"image/png";
                             assistant.date = [NSDate date];
                             [self scheduleStreamReload];
                         }
-                   completion:^(NSError *error, NSString *finalText, NSString *finalReasoning, NSString *base64Image, NSString *rawResponse) {
+                    toolCalls:^(NSArray *toolCallsSnapshot) {
+                        if (token != self.generationToken || !self.sending) {
+                            return;
+                        }
+                        assistant.toolCalls = toolCallsSnapshot;
+                        assistant.date = [NSDate date];
+                        [self scheduleStreamReload];
+                    }
+                   completion:^(NSError *error, NSString *finalText, NSString *finalReasoning, NSString *base64Image, NSArray *toolCalls, NSString *rawResponse) {
+                       if (token != self.generationToken || !self.sending) {
+                           return;
+                       }
                        [self cancelScheduledStreamReload];
-                       self.sending = NO;
                        if ([finalReasoning length]) {
                            assistant.reasoning = finalReasoning;
                        }
+                       if ([base64Image length]) {
+                           assistant.imageBase64 = base64Image;
+                           assistant.imageMimeType = @"image/png";
+                       }
                        if (error) {
+                           // Partial tool calls from an interrupted stream cannot be completed.
+                           assistant.toolCalls = nil;
                            NSString *message = [error localizedDescription] ?: @"请求失败";
                            if ([assistant.text length] == 0 && [assistant.reasoning length] == 0) {
                                assistant.text = [NSString stringWithFormat:@"请求失败：%@", message];
                            } else {
                                assistant.text = [assistant.text stringByAppendingFormat:@"\n\n请求失败：%@", message];
                            }
-                       } else if (![assistant.text length] && [finalText length]) {
+                           [self finishGenerationWithConversation:conversation];
+                           return;
+                       }
+                       if (![assistant.text length] && [finalText length]) {
                            assistant.text = finalText;
                        }
-                       if ([base64Image length]) {
-                           assistant.imageBase64 = base64Image;
-                           assistant.imageMimeType = @"image/png";
+                       if ([toolCalls count]) {
+                           assistant.toolCalls = toolCalls;
+                           assistant.date = [NSDate date];
+                           conversation.updatedAt = [NSDate date];
+                           [self.store save];
+                           [self.tableView reloadData];
+                           [self scrollToBottomAnimated:YES];
+                           if (self.toolRoundCount >= AIMaxToolRounds) {
+                               NSString *notice = @"（已达到单次回复最多 5 轮工具调用，已停止继续调用）";
+                               assistant.text = [assistant.text length] ? [assistant.text stringByAppendingFormat:@"\n\n%@", notice] : notice;
+                               [self finishGenerationWithConversation:conversation];
+                               return;
+                           }
+                           self.toolRoundCount += 1;
+                           [self executeToolCalls:toolCalls token:token];
+                           return;
                        }
-                       assistant.date = [NSDate date];
-                       conversation.updatedAt = [NSDate date];
-                       [self.store save];
-                       [self refreshSendingState];
-                       [self.tableView reloadData];
-                       [self scrollToBottomAnimated:YES];
+                       assistant.toolCalls = nil;
+                       [self finishGenerationWithConversation:conversation];
                    }];
+}
+
+- (void)scheduleNextRoundWithToken:(NSNumber *)tokenNumber
+{
+    NSInteger token = [tokenNumber integerValue];
+    if (token != self.generationToken || !self.sending) {
+        return;
+    }
+    [self startRequestRoundWithToken:token];
+}
+
+- (void)finishGenerationWithConversation:(AIConversation *)conversation
+{
+    self.sending = NO;
+    self.pendingToolCalls = nil;
+    self.pendingToolIndex = 0;
+    conversation.updatedAt = [NSDate date];
+    [self.store save];
+    [self refreshSendingState];
+    [self.tableView reloadData];
+    [self scrollToBottomAnimated:YES];
+}
+
+- (void)executeToolCalls:(NSArray *)toolCalls token:(NSInteger)token
+{
+    self.pendingToolCalls = toolCalls;
+    self.pendingToolIndex = 0;
+    [self runNextPendingToolWithToken:token];
+}
+
+- (void)runNextPendingToolWithToken:(NSInteger)token
+{
+    if (token != self.generationToken || !self.sending) {
+        return;
+    }
+    if (self.pendingToolIndex >= (NSInteger)[self.pendingToolCalls count]) {
+        self.pendingToolCalls = nil;
+        self.pendingToolIndex = 0;
+        // Defer: this may be called synchronously from inside AIClient's completion
+        // callback, and AIClient still has cleanup to do after the callback returns.
+        [self performSelector:@selector(scheduleNextRoundWithToken:)
+                   withObject:[NSNumber numberWithInteger:token]
+                   afterDelay:0];
+        return;
+    }
+    NSDictionary *call = [self.pendingToolCalls objectAtIndex:self.pendingToolIndex];
+    NSString *callId = [call objectForKey:@"id"];
+    NSString *name = [call objectForKey:@"name"];
+    NSString *arguments = [call objectForKey:@"arguments"];
+    if (![callId isKindOfClass:[NSString class]]) callId = @"";
+    if (![name isKindOfClass:[NSString class]]) name = @"";
+    if (![arguments isKindOfClass:[NSString class]]) arguments = @"";
+
+    AIConversation *conversation = [self conversation];
+    AIMessage *toolMessage = [AIMessage messageWithRole:@"tool" text:@"正在执行..."];
+    toolMessage.toolCallId = callId;
+    toolMessage.toolName = name;
+    [conversation.messages addObject:toolMessage];
+    conversation.updatedAt = [NSDate date];
+    [self.tableView reloadData];
+    [self scrollToBottomAnimated:YES];
+
+    AIConfig *config = [AIConfig sharedConfig];
+    if (!config.toolsEnabled) {
+        toolMessage.text = @"错误：工具调用未在设置中启用。";
+        toolMessage.date = [NSDate date];
+        [self.store save];
+        self.pendingToolIndex += 1;
+        [self runNextPendingToolWithToken:token];
+        return;
+    }
+
+    [AITool executeToolNamed:name
+                   arguments:arguments
+                  completion:^(NSString *result, BOOL isError) {
+                      if (token != self.generationToken || !self.sending) {
+                          return;
+                      }
+                      toolMessage.text = [result length] ? result : (isError ? @"工具执行失败。" : @"（无返回内容）");
+                      toolMessage.date = [NSDate date];
+                      conversation.updatedAt = [NSDate date];
+                      [self.store save];
+                      [self.tableView reloadData];
+                      [self scrollToBottomAnimated:YES];
+                      self.pendingToolIndex += 1;
+                      [self runNextPendingToolWithToken:token];
+                  }];
 }
 
 - (void)stopGeneration
@@ -369,14 +512,26 @@
     if (!self.sending) {
         return;
     }
+    self.generationToken += 1;
     self.sending = NO;
+    self.pendingToolCalls = nil;
+    self.pendingToolIndex = 0;
     [self.client cancel];
     [self cancelScheduledStreamReload];
 
     AIConversation *conversation = [self conversation];
     AIMessage *last = [conversation.messages lastObject];
     if ([last.role isEqualToString:@"assistant"]) {
+        // Tool calls without results would corrupt the history; drop partial ones.
+        if ([last.toolCalls count]) {
+            last.toolCalls = nil;
+        }
         if (![last hasVisibleContent]) {
+            last.text = @"（已停止）";
+        }
+        last.date = [NSDate date];
+    } else if ([last.role isEqualToString:@"tool"]) {
+        if ([last.text isEqualToString:@"正在执行..."]) {
             last.text = @"（已停止）";
         }
         last.date = [NSDate date];
@@ -840,6 +995,7 @@
     [_imageScrollView release];
     [_largeImageView release];
     [_presentedImage release];
+    [_pendingToolCalls release];
     [super dealloc];
 }
 

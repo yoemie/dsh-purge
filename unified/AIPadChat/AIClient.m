@@ -1,5 +1,6 @@
 #import "AIClient.h"
 #import "AIMessage.h"
+#import "AITool.h"
 #import "AIUtilities.h"
 
 // Returns the length of the longest prefix of bytes that consists of complete UTF-8 sequences.
@@ -54,11 +55,28 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
 @property (nonatomic, copy) AITextDeltaBlock deltaBlock;
 @property (nonatomic, copy) AITextDeltaBlock reasoningBlock;
 @property (nonatomic, copy) AIImageBlock imageBlock;
+@property (nonatomic, copy) AIToolCallsBlock toolCallsBlock;
 @property (nonatomic, copy) AICompletionBlock completionBlock;
 @property (nonatomic, retain) AIConfig *activeConfig;
 @property (nonatomic, assign) NSInteger statusCode;
 @property (nonatomic, assign) BOOL sawSSE;
+@property (nonatomic, retain) NSMutableDictionary *toolAccumulators;
+@property (nonatomic, retain) NSMutableArray *toolOrder;
+@property (nonatomic, retain) NSMutableDictionary *toolItemKeys;
 @end
+
+static AIMessage *AICloneMessage(AIMessage *message, NSArray *toolCalls)
+{
+    AIMessage *copy = [AIMessage messageWithRole:message.role text:message.text];
+    copy.reasoning = message.reasoning;
+    copy.date = message.date;
+    copy.imageBase64 = message.imageBase64;
+    copy.imageMimeType = message.imageMimeType;
+    copy.toolCallId = message.toolCallId;
+    copy.toolName = message.toolName;
+    copy.toolCalls = toolCalls;
+    return copy;
+}
 
 @implementation AIClient
 
@@ -67,6 +85,7 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
                delta:(AITextDeltaBlock)delta
            reasoning:(AITextDeltaBlock)reasoning
                image:(AIImageBlock)image
+           toolCalls:(AIToolCallsBlock)toolCalls
           completion:(AICompletionBlock)completion
 {
     [self cancel];
@@ -74,6 +93,7 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
     self.deltaBlock = delta;
     self.reasoningBlock = reasoning;
     self.imageBlock = image;
+    self.toolCallsBlock = toolCalls;
     self.completionBlock = completion;
     self.rawData = [NSMutableData data];
     self.utf8Buffer = [NSMutableData data];
@@ -83,8 +103,12 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
     self.generatedImageBase64 = nil;
     self.statusCode = 0;
     self.sawSSE = NO;
+    self.toolAccumulators = [NSMutableDictionary dictionary];
+    self.toolOrder = [NSMutableArray array];
+    self.toolItemKeys = [NSMutableDictionary dictionary];
 
-    NSDictionary *body = [self requestBodyForMessages:messages config:config];
+    NSArray *cleanMessages = [self sanitizedMessages:messages];
+    NSDictionary *body = [self requestBodyForMessages:cleanMessages config:config];
     NSString *json = AIJSONStringFromObject(body);
     if ([json length] == 0) {
         [self finishWithErrorMessage:@"请求体生成失败" raw:nil];
@@ -166,7 +190,463 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
     self.deltaBlock = nil;
     self.reasoningBlock = nil;
     self.imageBlock = nil;
+    self.toolCallsBlock = nil;
     self.completionBlock = nil;
+    self.toolAccumulators = nil;
+    self.toolOrder = nil;
+    self.toolItemKeys = nil;
+}
+
+#pragma mark - Message sanitising
+
+// Drops orphan tool results, and keeps assistant tool calls only when every call
+// has a matching tool result. This keeps the history valid even after a stop,
+// an error, or an app kill in the middle of the tool loop.
+- (NSArray *)sanitizedMessages:(NSArray *)messages
+{
+    NSMutableArray *result = [NSMutableArray array];
+    NSUInteger i = 0;
+    NSUInteger n = [messages count];
+    while (i < n) {
+        AIMessage *message = [messages objectAtIndex:i];
+        if ([message.role isEqualToString:@"tool"]) {
+            i++;
+            continue;
+        }
+        if ([message.role isEqualToString:@"assistant"] && [message.toolCalls count]) {
+            NSUInteger j = i + 1;
+            NSMutableArray *following = [NSMutableArray array];
+            while (j < n) {
+                AIMessage *candidate = [messages objectAtIndex:j];
+                if (![candidate.role isEqualToString:@"tool"]) {
+                    break;
+                }
+                [following addObject:candidate];
+                j++;
+            }
+            NSMutableDictionary *byId = [NSMutableDictionary dictionary];
+            for (AIMessage *toolMessage in following) {
+                if ([toolMessage.toolCallId length]) {
+                    [byId setObject:toolMessage forKey:toolMessage.toolCallId];
+                }
+            }
+            NSMutableArray *keptCalls = [NSMutableArray array];
+            NSMutableArray *keptTools = [NSMutableArray array];
+            for (NSDictionary *call in message.toolCalls) {
+                NSString *callId = [call objectForKey:@"id"];
+                if (![callId isKindOfClass:[NSString class]] || ![callId length]) {
+                    continue;
+                }
+                AIMessage *toolMessage = [byId objectForKey:callId];
+                if (toolMessage) {
+                    [keptCalls addObject:call];
+                    [keptTools addObject:toolMessage];
+                }
+            }
+            if ([keptCalls count]) {
+                [result addObject:AICloneMessage(message, keptCalls)];
+                [result addObjectsFromArray:keptTools];
+            } else if ([message.text length] || [message.reasoning length] || [message.imageBase64 length]) {
+                [result addObject:AICloneMessage(message, nil)];
+            }
+            i = j;
+            continue;
+        }
+        [result addObject:message];
+        i++;
+    }
+    return result;
+}
+
+#pragma mark - Tool call accumulation
+
+- (NSMutableDictionary *)toolAccumulatorForKey:(NSString *)key
+{
+    NSMutableDictionary *acc = [self.toolAccumulators objectForKey:key];
+    if (!acc) {
+        acc = [NSMutableDictionary dictionary];
+        [acc setObject:@"" forKey:@"id"];
+        [acc setObject:@"" forKey:@"name"];
+        [acc setObject:@"" forKey:@"arguments"];
+        [self.toolAccumulators setObject:acc forKey:key];
+        [self.toolOrder addObject:key];
+    }
+    return acc;
+}
+
+- (void)applyToolId:(NSString *)callId name:(NSString *)name argumentsAppend:(NSString *)argumentsFragment key:(NSString *)key
+{
+    NSMutableDictionary *acc = [self toolAccumulatorForKey:key];
+    if ([callId isKindOfClass:[NSString class]] && [callId length]) {
+        [acc setObject:callId forKey:@"id"];
+    }
+    if ([name isKindOfClass:[NSString class]] && [name length]) {
+        NSString *existing = [acc objectForKey:@"name"] ?: @"";
+        if ([existing length] == 0) {
+            [acc setObject:name forKey:@"name"];
+        } else if (![existing isEqualToString:name]) {
+            if ([name hasPrefix:existing]) {
+                [acc setObject:name forKey:@"name"];
+            } else if (![existing hasSuffix:name]) {
+                [acc setObject:[existing stringByAppendingString:name] forKey:@"name"];
+            }
+        }
+    }
+    if ([argumentsFragment isKindOfClass:[NSString class]] && [argumentsFragment length]) {
+        NSString *existing = [acc objectForKey:@"arguments"] ?: @"";
+        [acc setObject:[existing stringByAppendingString:argumentsFragment] forKey:@"arguments"];
+    }
+}
+
+- (void)setToolId:(NSString *)callId name:(NSString *)name key:(NSString *)key
+{
+    NSMutableDictionary *acc = [self toolAccumulatorForKey:key];
+    if ([callId isKindOfClass:[NSString class]] && [callId length]) {
+        [acc setObject:callId forKey:@"id"];
+    }
+    if ([name isKindOfClass:[NSString class]] && [name length]) {
+        [acc setObject:name forKey:@"name"];
+    }
+}
+
+- (void)setToolArguments:(NSString *)fullArguments key:(NSString *)key
+{
+    if (![fullArguments isKindOfClass:[NSString class]]) {
+        return;
+    }
+    NSMutableDictionary *acc = [self toolAccumulatorForKey:key];
+    NSString *existing = [acc objectForKey:@"arguments"] ?: @"";
+    if ([fullArguments length] || ![existing length]) {
+        [acc setObject:fullArguments forKey:@"arguments"];
+    }
+}
+
+- (NSArray *)currentToolCalls
+{
+    NSMutableArray *calls = [NSMutableArray array];
+    for (NSString *key in self.toolOrder) {
+        NSDictionary *acc = [self.toolAccumulators objectForKey:key];
+        NSString *name = [acc objectForKey:@"name"] ?: @"";
+        NSString *arguments = [acc objectForKey:@"arguments"] ?: @"";
+        if ([name length] == 0 && [arguments length] == 0) {
+            continue;
+        }
+        NSString *callId = [acc objectForKey:@"id"] ?: @"";
+        if ([callId length] == 0) {
+            callId = [NSString stringWithFormat:@"call_auto_%lu", (unsigned long)([calls count] + 1)];
+        }
+        [calls addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                          callId, @"id", name, @"name", arguments, @"arguments", nil]];
+    }
+    return calls;
+}
+
+- (NSString *)responsesKeyForItem:(NSDictionary *)item outputIndex:(NSInteger)outputIndex hasIndex:(BOOL)hasIndex
+{
+    NSString *itemId = [item objectForKey:@"id"];
+    if (![itemId isKindOfClass:[NSString class]]) {
+        itemId = nil;
+    }
+    if (hasIndex) {
+        NSString *key = [NSString stringWithFormat:@"r-%ld", (long)outputIndex];
+        if ([itemId length]) {
+            [self.toolItemKeys setObject:key forKey:itemId];
+        }
+        return key;
+    }
+    if ([itemId length]) {
+        NSString *key = [self.toolItemKeys objectForKey:itemId];
+        if (key) {
+            return key;
+        }
+        key = [NSString stringWithFormat:@"ri-%@", itemId];
+        [self.toolItemKeys setObject:key forKey:itemId];
+        return key;
+    }
+    NSString *callId = [item objectForKey:@"call_id"];
+    if ([callId isKindOfClass:[NSString class]] && [callId length]) {
+        for (NSString *key in self.toolOrder) {
+            NSDictionary *acc = [self.toolAccumulators objectForKey:key];
+            if ([[acc objectForKey:@"id"] isEqualToString:callId]) {
+                return key;
+            }
+        }
+    }
+    return @"r-0";
+}
+
+- (NSString *)responsesItemKeyForEvent:(NSDictionary *)dict
+{
+    id outputIndex = [dict objectForKey:@"output_index"];
+    if ([outputIndex isKindOfClass:[NSNumber class]]) {
+        return [NSString stringWithFormat:@"r-%ld", (long)[outputIndex integerValue]];
+    }
+    NSString *itemId = [dict objectForKey:@"item_id"];
+    if ([itemId isKindOfClass:[NSString class]] && [itemId length]) {
+        NSString *key = [self.toolItemKeys objectForKey:itemId];
+        if (key) {
+            return key;
+        }
+    }
+    return nil;
+}
+
+// Returns YES when any tool call data changed.
+- (BOOL)processToolEventsFromJSON:(id)json provider:(AIProviderMode)provider
+{
+    if (![json isKindOfClass:[NSDictionary class]]) {
+        return NO;
+    }
+    NSDictionary *dict = (NSDictionary *)json;
+    BOOL changed = NO;
+    if (provider == AIProviderOpenAIChat) {
+        NSArray *choices = [dict objectForKey:@"choices"];
+        NSDictionary *choice = [choices count] ? [choices objectAtIndex:0] : nil;
+        if (![choice isKindOfClass:[NSDictionary class]]) {
+            return NO;
+        }
+        NSDictionary *delta = [choice objectForKey:@"delta"];
+        if (![delta isKindOfClass:[NSDictionary class]]) {
+            delta = [choice objectForKey:@"message"];
+        }
+        if (![delta isKindOfClass:[NSDictionary class]]) {
+            return NO;
+        }
+        id toolCalls = [delta objectForKey:@"tool_calls"];
+        if ([toolCalls isKindOfClass:[NSArray class]]) {
+            NSArray *array = (NSArray *)toolCalls;
+            for (NSUInteger i = 0; i < [array count]; i++) {
+                id entry = [array objectAtIndex:i];
+                if (![entry isKindOfClass:[NSDictionary class]]) {
+                    continue;
+                }
+                NSInteger index = (NSInteger)i;
+                id indexValue = [entry objectForKey:@"index"];
+                if ([indexValue isKindOfClass:[NSNumber class]]) {
+                    index = [indexValue integerValue];
+                }
+                NSString *key = [NSString stringWithFormat:@"c-%ld", (long)index];
+                NSString *callId = [entry objectForKey:@"id"];
+                NSDictionary *function = [entry objectForKey:@"function"];
+                if (![function isKindOfClass:[NSDictionary class]]) {
+                    function = entry;
+                }
+                NSString *name = [function objectForKey:@"name"];
+                id args = [function objectForKey:@"arguments"];
+                NSString *fragment = nil;
+                if ([args isKindOfClass:[NSString class]]) {
+                    fragment = args;
+                } else if ([args isKindOfClass:[NSDictionary class]] || [args isKindOfClass:[NSArray class]]) {
+                    fragment = AIJSONStringFromObject(args);
+                }
+                [self applyToolId:callId name:name argumentsAppend:fragment key:key];
+                changed = YES;
+            }
+        }
+        NSDictionary *functionCall = [delta objectForKey:@"function_call"];
+        if ([functionCall isKindOfClass:[NSDictionary class]]) {
+            NSString *name = [functionCall objectForKey:@"name"];
+            id args = [functionCall objectForKey:@"arguments"];
+            NSString *fragment = [args isKindOfClass:[NSString class]] ? args : nil;
+            [self applyToolId:nil name:name argumentsAppend:fragment key:@"c-legacy"];
+            changed = YES;
+        }
+        return changed;
+    }
+
+    if (provider == AIProviderAnthropicMessages) {
+        NSString *type = [dict objectForKey:@"type"];
+        if ([type isEqualToString:@"content_block_start"]) {
+            NSDictionary *block = [dict objectForKey:@"content_block"];
+            if ([[block objectForKey:@"type"] isEqualToString:@"tool_use"]) {
+                NSInteger index = [[dict objectForKey:@"index"] integerValue];
+                NSString *key = [NSString stringWithFormat:@"a-%ld", (long)index];
+                NSString *callId = [block objectForKey:@"id"];
+                NSString *name = [block objectForKey:@"name"];
+                [self setToolId:callId name:name key:key];
+                id input = [block objectForKey:@"input"];
+                if ([input isKindOfClass:[NSDictionary class]] && [[input allKeys] count] > 0) {
+                    [self setToolArguments:AIJSONStringFromObject(input) key:key];
+                }
+                changed = YES;
+            }
+        } else if ([type isEqualToString:@"content_block_delta"]) {
+            NSDictionary *delta = [dict objectForKey:@"delta"];
+            if ([[delta objectForKey:@"type"] isEqualToString:@"input_json_delta"]) {
+                NSInteger index = [[dict objectForKey:@"index"] integerValue];
+                NSString *key = [NSString stringWithFormat:@"a-%ld", (long)index];
+                NSString *partial = [delta objectForKey:@"partial_json"];
+                if ([partial isKindOfClass:[NSString class]] && [partial length]) {
+                    [self applyToolId:nil name:nil argumentsAppend:partial key:key];
+                    changed = YES;
+                }
+            }
+        }
+        return changed;
+    }
+
+    // Responses API
+    NSString *type = [dict objectForKey:@"type"];
+    if ([type isEqualToString:@"response.output_item.added"] || [type isEqualToString:@"response.output_item.done"]) {
+        NSDictionary *item = [dict objectForKey:@"item"];
+        if ([[item objectForKey:@"type"] isEqualToString:@"function_call"]) {
+            id indexValue = [dict objectForKey:@"output_index"];
+            BOOL hasIndex = [indexValue isKindOfClass:[NSNumber class]];
+            NSInteger outputIndex = hasIndex ? [indexValue integerValue] : 0;
+            NSString *key = [self responsesKeyForItem:item outputIndex:outputIndex hasIndex:hasIndex];
+            NSString *callId = [item objectForKey:@"call_id"];
+            if (![callId isKindOfClass:[NSString class]] || ![callId length]) {
+                callId = [item objectForKey:@"id"];
+            }
+            NSString *name = [item objectForKey:@"name"];
+            [self setToolId:callId name:name key:key];
+            if ([type isEqualToString:@"response.output_item.done"]) {
+                id args = [item objectForKey:@"arguments"];
+                if ([args isKindOfClass:[NSString class]]) {
+                    [self setToolArguments:args key:key];
+                } else if ([args isKindOfClass:[NSDictionary class]] || [args isKindOfClass:[NSArray class]]) {
+                    [self setToolArguments:AIJSONStringFromObject(args) key:key];
+                }
+            }
+            changed = YES;
+        }
+    } else if ([type isEqualToString:@"response.function_call_arguments.delta"]) {
+        NSString *key = [self responsesItemKeyForEvent:dict];
+        NSString *delta = [dict objectForKey:@"delta"];
+        if ([key length] && [delta isKindOfClass:[NSString class]] && [delta length]) {
+            [self applyToolId:nil name:nil argumentsAppend:delta key:key];
+            changed = YES;
+        }
+    } else if ([type isEqualToString:@"response.function_call_arguments.done"]) {
+        NSString *key = [self responsesItemKeyForEvent:dict];
+        NSString *arguments = [dict objectForKey:@"arguments"];
+        if ([key length] && [arguments isKindOfClass:[NSString class]]) {
+            [self setToolArguments:arguments key:key];
+            changed = YES;
+        }
+    } else if ([type isEqualToString:@"response.completed"] || [type isEqualToString:@"response.incomplete"]) {
+        NSDictionary *response = [dict objectForKey:@"response"];
+        NSArray *output = [response isKindOfClass:[NSDictionary class]] ? [response objectForKey:@"output"] : nil;
+        if ([output isKindOfClass:[NSArray class]]) {
+            NSUInteger position = 0;
+            for (id outputItem in (NSArray *)output) {
+                if ([outputItem isKindOfClass:[NSDictionary class]] &&
+                    [[outputItem objectForKey:@"type"] isEqualToString:@"function_call"]) {
+                    NSDictionary *item = (NSDictionary *)outputItem;
+                    NSString *itemId = [item objectForKey:@"id"];
+                    NSString *key = [itemId isKindOfClass:[NSString class]] ? [self.toolItemKeys objectForKey:itemId] : nil;
+                    if (![key length]) {
+                        key = [NSString stringWithFormat:@"r-%lu", (unsigned long)position];
+                    }
+                    NSString *callId = [item objectForKey:@"call_id"];
+                    if (![callId isKindOfClass:[NSString class]] || ![callId length]) {
+                        callId = itemId;
+                    }
+                    [self setToolId:callId name:[item objectForKey:@"name"] key:key];
+                    id args = [item objectForKey:@"arguments"];
+                    if ([args isKindOfClass:[NSString class]]) {
+                        [self setToolArguments:args key:key];
+                    }
+                    changed = YES;
+                }
+                position++;
+            }
+        }
+    }
+    return changed;
+}
+
+- (NSArray *)finalToolCallsFromJSON:(id)json provider:(AIProviderMode)provider
+{
+    if (![json isKindOfClass:[NSDictionary class]]) {
+        return nil;
+    }
+    NSDictionary *dict = (NSDictionary *)json;
+    NSMutableArray *calls = [NSMutableArray array];
+    if (provider == AIProviderOpenAIChat) {
+        NSArray *choices = [dict objectForKey:@"choices"];
+        NSDictionary *choice = [choices count] ? [choices objectAtIndex:0] : nil;
+        NSDictionary *message = [choice isKindOfClass:[NSDictionary class]] ? [choice objectForKey:@"message"] : nil;
+        id toolCalls = [message objectForKey:@"tool_calls"];
+        if ([toolCalls isKindOfClass:[NSArray class]]) {
+            NSInteger fallbackIndex = 0;
+            for (id entry in (NSArray *)toolCalls) {
+                if (![entry isKindOfClass:[NSDictionary class]]) {
+                    continue;
+                }
+                NSDictionary *function = [entry objectForKey:@"function"];
+                if (![function isKindOfClass:[NSDictionary class]]) {
+                    function = entry;
+                }
+                NSString *callId = [entry objectForKey:@"id"];
+                if (![callId isKindOfClass:[NSString class]] || ![callId length]) {
+                    callId = [NSString stringWithFormat:@"call_auto_%ld", (long)(++fallbackIndex)];
+                }
+                NSString *name = [function objectForKey:@"name"] ?: @"";
+                id args = [function objectForKey:@"arguments"];
+                NSString *arguments = @"";
+                if ([args isKindOfClass:[NSString class]]) {
+                    arguments = args;
+                } else if ([args isKindOfClass:[NSDictionary class]] || [args isKindOfClass:[NSArray class]]) {
+                    arguments = AIJSONStringFromObject(args);
+                }
+                [calls addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                                  callId, @"id", name, @"name", arguments, @"arguments", nil]];
+            }
+        }
+        NSDictionary *functionCall = [message objectForKey:@"function_call"];
+        if ([calls count] == 0 && [functionCall isKindOfClass:[NSDictionary class]]) {
+            NSString *name = [functionCall objectForKey:@"name"] ?: @"";
+            id args = [functionCall objectForKey:@"arguments"];
+            NSString *arguments = [args isKindOfClass:[NSString class]] ? args : @"";
+            [calls addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                              @"call_auto_1", @"id", name, @"name", arguments, @"arguments", nil]];
+        }
+    } else if (provider == AIProviderAnthropicMessages) {
+        for (id item in [dict objectForKey:@"content"]) {
+            if (![item isKindOfClass:[NSDictionary class]]) {
+                continue;
+            }
+            if (![[item objectForKey:@"type"] isEqualToString:@"tool_use"]) {
+                continue;
+            }
+            NSString *callId = [item objectForKey:@"id"] ?: @"";
+            NSString *name = [item objectForKey:@"name"] ?: @"";
+            id input = [item objectForKey:@"input"];
+            NSString *arguments = @"";
+            if ([input isKindOfClass:[NSDictionary class]] || [input isKindOfClass:[NSArray class]]) {
+                arguments = AIJSONStringFromObject(input);
+            } else if ([input isKindOfClass:[NSString class]]) {
+                arguments = input;
+            }
+            [calls addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                              callId, @"id", name, @"name", arguments, @"arguments", nil]];
+        }
+    } else {
+        for (id outputItem in [dict objectForKey:@"output"]) {
+            if (![outputItem isKindOfClass:[NSDictionary class]]) {
+                continue;
+            }
+            if (![[outputItem objectForKey:@"type"] isEqualToString:@"function_call"]) {
+                continue;
+            }
+            NSString *callId = [outputItem objectForKey:@"call_id"];
+            if (![callId isKindOfClass:[NSString class]] || ![callId length]) {
+                callId = [outputItem objectForKey:@"id"] ?: @"";
+            }
+            NSString *name = [outputItem objectForKey:@"name"] ?: @"";
+            id args = [outputItem objectForKey:@"arguments"];
+            NSString *arguments = @"";
+            if ([args isKindOfClass:[NSString class]]) {
+                arguments = args;
+            } else if ([args isKindOfClass:[NSDictionary class]] || [args isKindOfClass:[NSArray class]]) {
+                arguments = AIJSONStringFromObject(args);
+            }
+            [calls addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                              callId, @"id", name, @"name", arguments, @"arguments", nil]];
+        }
+    }
+    return [calls count] ? calls : nil;
 }
 
 - (NSURL *)endpointURLForConfig:(AIConfig *)config
@@ -244,7 +724,37 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
 {
     NSMutableArray *input = [NSMutableArray array];
     for (AIMessage *message in messages) {
+        if ([message.role isEqualToString:@"tool"]) {
+            if (![message.text length]) {
+                continue;
+            }
+            [input addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                              @"function_call_output", @"type",
+                              message.toolCallId ?: @"", @"call_id",
+                              message.text ?: @"", @"output",
+                              nil]];
+            continue;
+        }
         if (![message hasVisibleContent]) {
+            continue;
+        }
+        if ([message.role isEqualToString:@"assistant"] && [message.toolCalls count]) {
+            if ([message.text length]) {
+                [input addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                                  @"assistant", @"role", message.text, @"content", nil]];
+            }
+            for (NSDictionary *call in message.toolCalls) {
+                NSString *arguments = [call objectForKey:@"arguments"];
+                if (![arguments isKindOfClass:[NSString class]] || ![arguments length]) {
+                    arguments = @"{}";
+                }
+                [input addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                                  @"function_call", @"type",
+                                  [call objectForKey:@"id"] ?: @"", @"call_id",
+                                  [call objectForKey:@"name"] ?: @"", @"name",
+                                  arguments, @"arguments",
+                                  nil]];
+            }
             continue;
         }
         NSMutableDictionary *item = [NSMutableDictionary dictionary];
@@ -276,6 +786,16 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
         [tools addObject:[NSDictionary dictionaryWithObject:@"image_generation" forKey:@"type"]];
         [body setObject:[NSArray arrayWithObject:@"output_image_generation_call.results"] forKey:@"include"];
     }
+    if (config.toolsEnabled) {
+        for (NSDictionary *def in [AITool toolDefinitions]) {
+            [tools addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                              @"function", @"type",
+                              [def objectForKey:@"name"], @"name",
+                              [def objectForKey:@"description"], @"description",
+                              [def objectForKey:@"parameters"], @"parameters",
+                              nil]];
+        }
+    }
     if ([tools count]) {
         [body setObject:tools forKey:@"tools"];
     }
@@ -286,7 +806,39 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
 {
     NSMutableArray *chatMessages = [NSMutableArray array];
     for (AIMessage *message in messages) {
+        if ([message.role isEqualToString:@"tool"]) {
+            [chatMessages addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                                     @"tool", @"role",
+                                     message.toolCallId ?: @"", @"tool_call_id",
+                                     message.text ?: @"", @"content",
+                                     nil]];
+            continue;
+        }
         if (![message hasVisibleContent]) {
+            continue;
+        }
+        if ([message.role isEqualToString:@"assistant"] && [message.toolCalls count]) {
+            NSMutableArray *calls = [NSMutableArray array];
+            for (NSDictionary *call in message.toolCalls) {
+                NSString *arguments = [call objectForKey:@"arguments"];
+                if (![arguments isKindOfClass:[NSString class]] || ![arguments length]) {
+                    arguments = @"{}";
+                }
+                NSDictionary *function = [NSDictionary dictionaryWithObjectsAndKeys:
+                                          [call objectForKey:@"name"] ?: @"", @"name",
+                                          arguments, @"arguments",
+                                          nil];
+                [calls addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                                  [call objectForKey:@"id"] ?: @"", @"id",
+                                  @"function", @"type",
+                                  function, @"function",
+                                  nil]];
+            }
+            [chatMessages addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                                     @"assistant", @"role",
+                                     message.text ?: @"", @"content",
+                                     calls, @"tool_calls",
+                                     nil]];
             continue;
         }
         NSMutableDictionary *item = [NSMutableDictionary dictionary];
@@ -310,23 +862,87 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
     [body setObject:chatMessages forKey:@"messages"];
     [body setObject:[NSNumber numberWithBool:YES] forKey:@"stream"];
     [self applyOpenAIReasoningToBody:body config:config responses:NO];
+    if (config.toolsEnabled) {
+        NSMutableArray *tools = [NSMutableArray array];
+        for (NSDictionary *def in [AITool toolDefinitions]) {
+            NSDictionary *function = [NSDictionary dictionaryWithObjectsAndKeys:
+                                      [def objectForKey:@"name"], @"name",
+                                      [def objectForKey:@"description"], @"description",
+                                      [def objectForKey:@"parameters"], @"parameters",
+                                      nil];
+            [tools addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                              @"function", @"type",
+                              function, @"function",
+                              nil]];
+        }
+        if ([tools count]) {
+            [body setObject:tools forKey:@"tools"];
+            [body setObject:@"auto" forKey:@"tool_choice"];
+        }
+    }
     return body;
 }
 
 - (NSDictionary *)anthropicBodyForMessages:(NSArray *)messages config:(AIConfig *)config
 {
     NSMutableArray *anthropicMessages = [NSMutableArray array];
-    for (AIMessage *message in messages) {
-        if (![message hasVisibleContent]) {
+    NSUInteger index = 0;
+    NSUInteger count = [messages count];
+    while (index < count) {
+        AIMessage *message = [messages objectAtIndex:index];
+        if ([message.role isEqualToString:@"tool"]) {
+            NSMutableArray *content = [NSMutableArray array];
+            while (index < count) {
+                AIMessage *toolMessage = [messages objectAtIndex:index];
+                if (![toolMessage.role isEqualToString:@"tool"]) {
+                    break;
+                }
+                [content addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                                    @"tool_result", @"type",
+                                    toolMessage.toolCallId ?: @"", @"tool_use_id",
+                                    toolMessage.text ?: @"", @"content",
+                                    nil]];
+                index++;
+            }
+            if ([content count]) {
+                [anthropicMessages addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                                              @"user", @"role", content, @"content", nil]];
+            }
             continue;
         }
+        if (![message hasVisibleContent]) {
+            index++;
+            continue;
+        }
+        BOOL isAssistant = [message.role isEqualToString:@"assistant"];
         NSMutableDictionary *item = [NSMutableDictionary dictionary];
-        [item setObject:[message.role isEqualToString:@"assistant"] ? @"assistant" : @"user" forKey:@"role"];
+        [item setObject:isAssistant ? @"assistant" : @"user" forKey:@"role"];
         NSMutableArray *content = [NSMutableArray array];
         if ([message.text length]) {
             [content addObject:[NSDictionary dictionaryWithObjectsAndKeys:@"text", @"type", message.text, @"text", nil]];
         }
-        if ([message.imageBase64 length] && ![message.role isEqualToString:@"assistant"]) {
+        if (isAssistant && [message.toolCalls count]) {
+            for (NSDictionary *call in message.toolCalls) {
+                NSDictionary *input = nil;
+                NSString *arguments = [call objectForKey:@"arguments"];
+                if ([arguments isKindOfClass:[NSString class]] && [arguments length]) {
+                    id parsed = AIJSONObjectFromData([arguments dataUsingEncoding:NSUTF8StringEncoding], NULL);
+                    if ([parsed isKindOfClass:[NSDictionary class]]) {
+                        input = (NSDictionary *)parsed;
+                    }
+                }
+                if (!input) {
+                    input = [NSDictionary dictionary];
+                }
+                [content addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                                    @"tool_use", @"type",
+                                    [call objectForKey:@"id"] ?: @"", @"id",
+                                    [call objectForKey:@"name"] ?: @"", @"name",
+                                    input, @"input",
+                                    nil]];
+            }
+        }
+        if ([message.imageBase64 length] && !isAssistant) {
             NSDictionary *source = [NSDictionary dictionaryWithObjectsAndKeys:
                                     @"base64", @"type",
                                     message.imageMimeType ?: @"image/jpeg", @"media_type",
@@ -334,8 +950,11 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
                                     nil];
             [content addObject:[NSDictionary dictionaryWithObjectsAndKeys:@"image", @"type", source, @"source", nil]];
         }
-        [item setObject:content forKey:@"content"];
-        [anthropicMessages addObject:item];
+        if ([content count]) {
+            [item setObject:content forKey:@"content"];
+            [anthropicMessages addObject:item];
+        }
+        index++;
     }
 
     NSMutableDictionary *body = [NSMutableDictionary dictionary];
@@ -343,7 +962,10 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
     [body setObject:anthropicMessages forKey:@"messages"];
     [body setObject:[NSNumber numberWithInteger:4096] forKey:@"max_tokens"];
     [body setObject:[NSNumber numberWithBool:YES] forKey:@"stream"];
-    NSInteger thinkingBudget = [self anthropicThinkingBudgetForEffort:config.reasoningEffort];
+    // Anthropic extended thinking requires echoing thinking blocks (with signatures)
+    // back during tool loops; we do not persist those signatures, so skip thinking
+    // while tools are enabled.
+    NSInteger thinkingBudget = config.toolsEnabled ? 0 : [self anthropicThinkingBudgetForEffort:config.reasoningEffort];
     if (thinkingBudget > 0) {
         [body setObject:[NSNumber numberWithInteger:MAX(8192, thinkingBudget + 1024)] forKey:@"max_tokens"];
         NSDictionary *thinking = [NSDictionary dictionaryWithObjectsAndKeys:
@@ -351,6 +973,19 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
                                   [NSNumber numberWithInteger:thinkingBudget], @"budget_tokens",
                                   nil];
         [body setObject:thinking forKey:@"thinking"];
+    }
+    if (config.toolsEnabled) {
+        NSMutableArray *tools = [NSMutableArray array];
+        for (NSDictionary *def in [AITool toolDefinitions]) {
+            [tools addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                              [def objectForKey:@"name"], @"name",
+                              [def objectForKey:@"description"], @"description",
+                              [def objectForKey:@"parameters"], @"input_schema",
+                              nil]];
+        }
+        if ([tools count]) {
+            [body setObject:tools forKey:@"tools"];
+        }
     }
     return body;
 }
@@ -418,6 +1053,7 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
         return;
     }
 
+    NSArray *toolCalls = nil;
     if (!self.sawSSE) {
         NSError *error = nil;
         id json = AIJSONObjectFromData(self.rawData, &error);
@@ -432,6 +1068,7 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
         NSString *text = [self finalTextFromJSON:json provider:self.activeConfig.providerMode];
         NSString *reasoning = [self finalReasoningFromJSON:json provider:self.activeConfig.providerMode];
         NSString *image = [self imageBase64FromJSON:json];
+        toolCalls = [self finalToolCallsFromJSON:json provider:self.activeConfig.providerMode];
         if ([reasoning length] && ![self.accumulatedReasoning length]) {
             [self.accumulatedReasoning appendString:reasoning];
         }
@@ -442,9 +1079,13 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
             self.generatedImageBase64 = image;
         }
     }
+    if (toolCalls == nil) {
+        NSArray *streamed = [self currentToolCalls];
+        toolCalls = [streamed count] ? streamed : nil;
+    }
 
     if (self.completionBlock) {
-        self.completionBlock(nil, self.accumulatedText, self.accumulatedReasoning, self.generatedImageBase64, raw);
+        self.completionBlock(nil, self.accumulatedText, self.accumulatedReasoning, self.generatedImageBase64, toolCalls, raw);
     }
     [self cancel];
 }
@@ -453,7 +1094,7 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
 {
     NSString *raw = [[[NSString alloc] initWithData:self.rawData encoding:NSUTF8StringEncoding] autorelease];
     if (self.completionBlock) {
-        self.completionBlock(error, self.accumulatedText, self.accumulatedReasoning, self.generatedImageBase64, raw);
+        self.completionBlock(error, self.accumulatedText, self.accumulatedReasoning, self.generatedImageBase64, nil, raw);
     }
     [self cancel];
 }
@@ -556,6 +1197,11 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
         if (self.imageBlock) {
             self.imageBlock(image);
         }
+    }
+
+    BOOL toolChanged = [self processToolEventsFromJSON:json provider:self.activeConfig.providerMode];
+    if (toolChanged && self.toolCallsBlock) {
+        self.toolCallsBlock([self currentToolCalls]);
     }
 }
 
@@ -791,7 +1437,7 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
 {
     NSError *error = [NSError errorWithDomain:@"AIClient" code:self.statusCode ?: -1 userInfo:[NSDictionary dictionaryWithObject:message ?: @"请求失败" forKey:NSLocalizedDescriptionKey]];
     if (self.completionBlock) {
-        self.completionBlock(error, self.accumulatedText, self.accumulatedReasoning, self.generatedImageBase64, raw);
+        self.completionBlock(error, self.accumulatedText, self.accumulatedReasoning, self.generatedImageBase64, nil, raw);
     }
     [self cancel];
 }
@@ -806,6 +1452,9 @@ static NSInteger AICompleteUTF8Length(const unsigned char *bytes, NSInteger leng
     [_accumulatedReasoning release];
     [_generatedImageBase64 release];
     [_activeConfig release];
+    [_toolAccumulators release];
+    [_toolOrder release];
+    [_toolItemKeys release];
     [super dealloc];
 }
 

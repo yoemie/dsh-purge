@@ -5,7 +5,9 @@
 
 typedef void (^AITextDeltaBlock)(NSString *delta);
 typedef void (^AIImageBlock)(NSString *base64Image);
-typedef void (^AICompletionBlock)(NSError *error, NSString *finalText, NSString *finalReasoning, NSString *base64Image, NSString *rawResponse);
+// Snapshot of all tool calls accumulated so far: array of {id, name, arguments}.
+typedef void (^AIToolCallsBlock)(NSArray *toolCalls);
+typedef void (^AICompletionBlock)(NSError *error, NSString *finalText, NSString *finalReasoning, NSString *base64Image, NSArray *toolCalls, NSString *rawResponse);
 typedef void (^AIModelsCompletionBlock)(NSArray *models, NSError *error, NSString *rawResponse);
 
 @interface AIClient : NSObject <NSURLConnectionDataDelegate>
@@ -15,6 +17,7 @@ typedef void (^AIModelsCompletionBlock)(NSArray *models, NSError *error, NSStrin
                delta:(AITextDeltaBlock)delta
            reasoning:(AITextDeltaBlock)reasoning
                image:(AIImageBlock)image
+           toolCalls:(AIToolCallsBlock)toolCalls
           completion:(AICompletionBlock)completion;
 - (void)fetchModelsWithConfig:(AIConfig *)config completion:(AIModelsCompletionBlock)completion;
 - (void)cancel;

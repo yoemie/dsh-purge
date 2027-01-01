@@ -10,14 +10,18 @@
 @property (nonatomic, assign) CGRect bubbleFrame;
 @property (nonatomic, assign) CGRect imageFrame;
 @property (nonatomic, assign) CGRect reasoningFrame;
+@property (nonatomic, assign) CGRect toolFrame;
 @property (nonatomic, assign) CGRect textFrame;
 @property (nonatomic, assign) CGRect timeFrame;
 @property (nonatomic, assign) BOOL hasImage;
 @property (nonatomic, assign) BOOL hasReasoning;
+@property (nonatomic, assign) BOOL hasTool;
 @property (nonatomic, assign) BOOL hasText;
 @property (nonatomic, assign) BOOL isUser;
+@property (nonatomic, assign) BOOL isToolResult;
 @property (nonatomic, assign) CGFloat totalHeight;
 @property (nonatomic, retain) NSAttributedString *reasoningText;
+@property (nonatomic, retain) NSAttributedString *toolText;
 @property (nonatomic, retain) NSAttributedString *messageText;
 @property (nonatomic, copy) NSString *timeString;
 @end
@@ -26,6 +30,7 @@
 - (void)dealloc
 {
     [_reasoningText release];
+    [_toolText release];
     [_messageText release];
     [_timeString release];
     [super dealloc];
@@ -44,6 +49,7 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
 @interface MessageCell ()
 @property (nonatomic, retain) UIView *bubbleView;
 @property (nonatomic, retain) UILabel *reasoningLabel;
+@property (nonatomic, retain) UILabel *toolLabel;
 @property (nonatomic, retain) UILabel *messageLabel;
 @property (nonatomic, retain) UILabel *timeLabel;
 @property (nonatomic, retain) UIImageView *bubbleImageView;
@@ -70,6 +76,13 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
         self.reasoningLabel.lineBreakMode = NSLineBreakByWordWrapping;
         self.reasoningLabel.hidden = YES;
         [self.bubbleView addSubview:self.reasoningLabel];
+
+        self.toolLabel = [[[UILabel alloc] initWithFrame:CGRectZero] autorelease];
+        self.toolLabel.backgroundColor = [UIColor clearColor];
+        self.toolLabel.numberOfLines = 0;
+        self.toolLabel.lineBreakMode = NSLineBreakByWordWrapping;
+        self.toolLabel.hidden = YES;
+        [self.bubbleView addSubview:self.toolLabel];
 
         self.messageLabel = [[[UILabel alloc] initWithFrame:CGRectZero] autorelease];
         self.messageLabel.backgroundColor = [UIColor clearColor];
@@ -99,14 +112,31 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
     AIConfig *config = [AIConfig sharedConfig];
     AITheme *theme = [AITheme current];
     BOOL isUser = [message.role isEqualToString:@"user"];
+    BOOL isToolResult = [message.role isEqualToString:@"tool"];
     NSString *text = message.text ?: @"";
     NSString *reasoning = message.reasoning ?: @"";
     BOOL hasImage = [message.imageBase64 length] > 0;
 
+    NSString *toolKeySource = @"";
+    if (isToolResult) {
+        toolKeySource = [NSString stringWithFormat:@"T-%@", message.toolName ?: @""];
+    } else if (!isUser && [message.toolCalls count]) {
+        NSMutableString *toolSummary = [NSMutableString string];
+        for (NSDictionary *call in message.toolCalls) {
+            [toolSummary appendFormat:@"%@|%@|%@\n",
+             [call objectForKey:@"id"] ?: @"",
+             [call objectForKey:@"name"] ?: @"",
+             [call objectForKey:@"arguments"] ?: @""];
+        }
+        toolKeySource = toolSummary;
+    }
+    NSInteger roleCode = isUser ? 1 : (isToolResult ? 2 : 3);
+
     long long dateStamp = (long long)[(message.date ?: [NSDate date]) timeIntervalSince1970];
-    NSString *styleKey = [NSString stringWithFormat:@"%d-%d-%d-%d-%d-%.0f-%lu-%lu-%lu-%lu-%lld",
+    NSString *styleKey = [NSString stringWithFormat:@"%d-%d-%d-%d-%ld-%.0f-%lu-%lu-%lu-%lu-%lu-%lu-%lld",
                           (int)theme.themeId, (int)config.fontSizeIndex, (int)config.showReasoning,
-                          (int)hasImage, (int)isUser, (double)tableWidth,
+                          (int)hasImage, (long)roleCode, (double)tableWidth,
+                          (unsigned long)[toolKeySource hash], (unsigned long)[toolKeySource length],
                           (unsigned long)[text hash], (unsigned long)[text length],
                           (unsigned long)[reasoning hash], (unsigned long)[reasoning length],
                           dateStamp];
@@ -123,6 +153,7 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
 
     AICellLayout *layout = [[[AICellLayout alloc] init] autorelease];
     layout.isUser = isUser;
+    layout.isToolResult = isToolResult;
     layout.hasImage = hasImage;
 
     CGFloat pad = 12.0;
@@ -178,10 +209,83 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
         layout.hasReasoning = YES;
     }
 
+    // --- Tool call / tool result block ---
+    CGFloat toolWidth = 0.0;
+    CGFloat toolHeight = 0.0;
+    if (isToolResult || (!isUser && [message.toolCalls count])) {
+        CGFloat toolSize = MAX(12.0, baseSize - 3.0);
+        UIFont *toolHeaderFont = [UIFont boldSystemFontOfSize:toolSize];
+        UIFont *toolBodyFont = [UIFont fontWithName:@"Menlo" size:MAX(11.0, toolSize - 1.0)];
+        if (!toolBodyFont) {
+            toolBodyFont = [UIFont systemFontOfSize:MAX(11.0, toolSize - 1.0)];
+        }
+        UIColor *toolBodyColor = isToolResult ? codeText : theme.textSecondary;
+        NSDictionary *toolHeaderAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+                                         toolHeaderFont, NSFontAttributeName,
+                                         theme.accent, NSForegroundColorAttributeName,
+                                         nil];
+        NSDictionary *toolBodyAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+                                       toolBodyFont, NSFontAttributeName,
+                                       toolBodyColor, NSForegroundColorAttributeName,
+                                       nil];
+        NSMutableAttributedString *tText = [[[NSMutableAttributedString alloc] init] autorelease];
+        if (isToolResult) {
+            NSString *name = [message.toolName length] ? message.toolName : @"tool";
+            NSString *header = [NSString stringWithFormat:@"工具结果 · %@\n", name];
+            NSAttributedString *headerAttr = [[NSAttributedString alloc] initWithString:header attributes:toolHeaderAttrs];
+            [tText appendAttributedString:headerAttr];
+            [headerAttr release];
+            NSString *body = text;
+            if ([body length] > 1500) {
+                body = [[body substringToIndex:1500] stringByAppendingString:@"\n…（结果较长，已截断显示）"];
+            }
+            if ([body length]) {
+                NSAttributedString *bodyAttr = [[NSAttributedString alloc] initWithString:body attributes:toolBodyAttrs];
+                [tText appendAttributedString:bodyAttr];
+                [bodyAttr release];
+            }
+        } else {
+            BOOL first = YES;
+            for (NSDictionary *call in message.toolCalls) {
+                NSString *name = [call objectForKey:@"name"];
+                NSString *args = [call objectForKey:@"arguments"];
+                if ([name length] == 0) {
+                    name = @"…";
+                }
+                if (!first) {
+                    NSAttributedString *sep = [[NSAttributedString alloc] initWithString:@"\n" attributes:toolBodyAttrs];
+                    [tText appendAttributedString:sep];
+                    [sep release];
+                }
+                first = NO;
+                NSString *header = [NSString stringWithFormat:@"调用工具 · %@\n", name];
+                NSAttributedString *headerAttr = [[NSAttributedString alloc] initWithString:header attributes:toolHeaderAttrs];
+                [tText appendAttributedString:headerAttr];
+                [headerAttr release];
+                NSString *shown = [args length] ? args : @"…";
+                if ([shown length] > 400) {
+                    shown = [[shown substringToIndex:400] stringByAppendingString:@"…"];
+                }
+                NSAttributedString *bodyAttr = [[NSAttributedString alloc] initWithString:shown attributes:toolBodyAttrs];
+                [tText appendAttributedString:bodyAttr];
+                [bodyAttr release];
+            }
+        }
+        if ([tText length]) {
+            CGSize toolSizeMeasured = [tText boundingRectWithSize:CGSizeMake(textLimit, CGFLOAT_MAX)
+                                                          options:drawingOptions
+                                                          context:nil].size;
+            toolWidth = ceilf(toolSizeMeasured.width);
+            toolHeight = ceilf(toolSizeMeasured.height) + 4.0;
+            layout.toolText = tText;
+            layout.hasTool = YES;
+        }
+    }
+
     // --- Message text (markdown) ---
-    NSString *displayText = text;
+    NSString *displayText = isToolResult ? @"" : text;
     BOOL placeholder = NO;
-    if ([text length] == 0 && !hasImage && !isUser) {
+    if ([text length] == 0 && !hasImage && !isUser && !isToolResult && !layout.hasTool) {
         if (showReasoning) {
             displayText = @"";
         } else {
@@ -231,6 +335,7 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
     CGFloat contentWidth = 40.0;
     if (hasText) contentWidth = MAX(contentWidth, textWidth);
     if (layout.hasReasoning) contentWidth = MAX(contentWidth, reasoningWidth);
+    if (layout.hasTool) contentWidth = MAX(contentWidth, toolWidth);
     if (hasImage) contentWidth = MAX(contentWidth, imageWidth);
     if (contentWidth > textLimit) contentWidth = textLimit;
 
@@ -239,7 +344,12 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
     if (layout.hasReasoning) {
         layout.reasoningFrame = CGRectMake(pad, y, contentWidth, reasoningHeight);
         y += reasoningHeight;
-        if (hasText) y += 6.0;
+        if (hasText || layout.hasTool || hasImage) y += 6.0;
+    }
+    if (layout.hasTool) {
+        layout.toolFrame = CGRectMake(pad, y, contentWidth, toolHeight);
+        y += toolHeight;
+        if (hasText || hasImage) y += 6.0;
     }
     if (hasImage) {
         layout.imageFrame = CGRectMake(pad, y, imageWidth, imageHeight);
@@ -250,7 +360,7 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
         layout.textFrame = CGRectMake(pad, y, contentWidth, textHeight);
         y += textHeight;
     }
-    if (!layout.hasReasoning && !hasImage && !hasText) {
+    if (!layout.hasReasoning && !layout.hasTool && !hasImage && !hasText) {
         y += 22.0;
     }
     CGFloat bubbleHeight = y + pad;
@@ -289,10 +399,15 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
     AITheme *theme = [AITheme current];
 
     self.bubbleView.frame = layout.bubbleFrame;
-    self.bubbleView.backgroundColor = layout.isUser ? theme.userBubble : theme.assistantBubble;
     if (layout.isUser) {
+        self.bubbleView.backgroundColor = theme.userBubble;
         self.bubbleView.layer.borderWidth = 0.0;
+    } else if (layout.isToolResult) {
+        self.bubbleView.backgroundColor = theme.codeBackground;
+        self.bubbleView.layer.borderWidth = 1.0;
+        self.bubbleView.layer.borderColor = [theme.bubbleBorder CGColor];
     } else {
+        self.bubbleView.backgroundColor = theme.assistantBubble;
         self.bubbleView.layer.borderWidth = 1.0;
         self.bubbleView.layer.borderColor = [theme.bubbleBorder CGColor];
     }
@@ -304,6 +419,15 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
     } else {
         self.reasoningLabel.attributedText = nil;
         self.reasoningLabel.frame = CGRectZero;
+    }
+
+    self.toolLabel.hidden = !layout.hasTool;
+    if (layout.hasTool) {
+        self.toolLabel.attributedText = layout.toolText;
+        self.toolLabel.frame = layout.toolFrame;
+    } else {
+        self.toolLabel.attributedText = nil;
+        self.toolLabel.frame = CGRectZero;
     }
 
     self.messageLabel.hidden = !layout.hasText;
@@ -336,6 +460,7 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
 {
     [_bubbleView release];
     [_reasoningLabel release];
+    [_toolLabel release];
     [_messageLabel release];
     [_timeLabel release];
     [_bubbleImageView release];

@@ -18,6 +18,7 @@ static NSString *const AIModelsCacheKey = @"AIModelsCacheByBase";
 @property (nonatomic, retain) UISwitch *webSwitch;
 @property (nonatomic, retain) UISwitch *imageSwitch;
 @property (nonatomic, retain) UISwitch *reasoningSwitch;
+@property (nonatomic, retain) UISwitch *toolSwitch;
 @property (nonatomic, retain) NSArray *models;
 @property (nonatomic, retain) AIClient *client;
 @property (nonatomic, assign) BOOL loadingModels;
@@ -77,6 +78,8 @@ static NSString *const AIModelsCacheKey = @"AIModelsCacheByBase";
     self.imageSwitch.on = self.config.imageGenerationEnabled;
     self.reasoningSwitch = [[[UISwitch alloc] initWithFrame:CGRectZero] autorelease];
     self.reasoningSwitch.on = self.config.showReasoning;
+    self.toolSwitch = [[[UISwitch alloc] initWithFrame:CGRectZero] autorelease];
+    self.toolSwitch.on = self.config.toolsEnabled;
 
     self.themeControl = [[[UISegmentedControl alloc] initWithItems:[AITheme themeTitles]] autorelease];
     NSInteger themeIndex = self.config.themeId;
@@ -150,7 +153,7 @@ static NSString *const AIModelsCacheKey = @"AIModelsCacheByBase";
             field.tintColor = t.accent;
         }
     }
-    NSArray *switches = [NSArray arrayWithObjects:self.webSwitch, self.imageSwitch, self.reasoningSwitch, nil];
+    NSArray *switches = [NSArray arrayWithObjects:self.webSwitch, self.imageSwitch, self.reasoningSwitch, self.toolSwitch, nil];
     for (UISwitch *sw in switches) {
         if ([sw respondsToSelector:@selector(setOnTintColor:)]) {
             sw.onTintColor = t.accent;
@@ -199,6 +202,7 @@ static NSString *const AIModelsCacheKey = @"AIModelsCacheByBase";
     shared.themeId = self.config.themeId;
     shared.fontSizeIndex = self.config.fontSizeIndex;
     shared.showReasoning = self.config.showReasoning;
+    shared.toolsEnabled = self.config.toolsEnabled;
     [shared save];
     [self.delegate settingsViewControllerDidSave:self];
 }
@@ -238,6 +242,7 @@ static NSString *const AIModelsCacheKey = @"AIModelsCacheByBase";
     self.config.webSearchEnabled = self.webSwitch.on;
     self.config.imageGenerationEnabled = self.imageSwitch.on;
     self.config.showReasoning = self.reasoningSwitch.on;
+    self.config.toolsEnabled = self.toolSwitch.on;
 }
 
 #pragma mark - Model cache
@@ -332,7 +337,7 @@ static NSString *const AIModelsCacheKey = @"AIModelsCacheByBase";
 {
     if (section == 0) return 3;
     if (section == 1) return 2 + (NSInteger)[self.models count];
-    if (section == 2) return 4;
+    if (section == 2) return 5;
     return 2;
 }
 
@@ -342,6 +347,14 @@ static NSString *const AIModelsCacheKey = @"AIModelsCacheByBase";
     if (section == 1) return @"模型";
     if (section == 2) return @"能力";
     return @"外观";
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
+{
+    if (section == 2) {
+        return @"工具调用开启后，模型可在本机调用：时间、计算器、必应网页搜索、网页抓取、本地备忘（保存/读取/列出/删除）。网页搜索与抓取由设备直接联网。Anthropic 格式开启工具时不同时发送思考参数。";
+    }
+    return nil;
 }
 
 - (void)addGlobalRow:(NSInteger)row model:(NSString *)model cell:(UITableViewCell *)cell theme:(AITheme *)t
@@ -425,6 +438,9 @@ static NSString *const AIModelsCacheKey = @"AIModelsCacheByBase";
         cell.textLabel.text = @"画图（Responses）";
         cell.textLabel.font = [UIFont systemFontOfSize:15.0];
         cell.accessoryView = self.imageSwitch;
+    } else if (indexPath.section == 2 && indexPath.row == 4) {
+        cell.textLabel.text = @"工具调用";
+        cell.accessoryView = self.toolSwitch;
     } else if (indexPath.section == 3 && indexPath.row == 0) {
         cell.textLabel.text = @"主题";
         self.themeControl.frame = CGRectMake(controlX, 6.0, controlWidth, 32.0);
@@ -461,6 +477,7 @@ static NSString *const AIModelsCacheKey = @"AIModelsCacheByBase";
     [_webSwitch release];
     [_imageSwitch release];
     [_reasoningSwitch release];
+    [_toolSwitch release];
     [_models release];
     [_client release];
     [super dealloc];
