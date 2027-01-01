@@ -103,19 +103,25 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
     NSString *reasoning = message.reasoning ?: @"";
     BOOL hasImage = [message.imageBase64 length] > 0;
 
-    NSString *key = [NSString stringWithFormat:@"%p-%lu-%lu-%lu-%lu-%d-%d-%d-%d-%d-%.0f",
-                     message,
-                     (unsigned long)[text hash], (unsigned long)[text length],
-                     (unsigned long)[reasoning hash], (unsigned long)[reasoning length],
-                     (int)theme.themeId, (int)config.fontSizeIndex, (int)config.showReasoning,
-                     (int)hasImage, (int)isUser, (double)tableWidth];
+    long long dateStamp = (long long)[(message.date ?: [NSDate date]) timeIntervalSince1970];
+    NSString *styleKey = [NSString stringWithFormat:@"%d-%d-%d-%d-%d-%.0f-%lu-%lu-%lu-%lu-%lld",
+                          (int)theme.themeId, (int)config.fontSizeIndex, (int)config.showReasoning,
+                          (int)hasImage, (int)isUser, (double)tableWidth,
+                          (unsigned long)[text hash], (unsigned long)[text length],
+                          (unsigned long)[reasoning hash], (unsigned long)[reasoning length],
+                          dateStamp];
+    NSString *pointerKey = [NSString stringWithFormat:@"%p", message];
     NSMutableDictionary *cache = AIMessageLayoutCache();
-    AICellLayout *layout = [cache objectForKey:key];
-    if (layout) {
-        return layout;
+    NSDictionary *perMessage = [cache objectForKey:pointerKey];
+    AICellLayout *cached = nil;
+    if ([perMessage isKindOfClass:[NSDictionary class]]) {
+        cached = [perMessage objectForKey:styleKey];
+    }
+    if (cached) {
+        return cached;
     }
 
-    layout = [[[AICellLayout alloc] init] autorelease];
+    AICellLayout *layout = [[[AICellLayout alloc] init] autorelease];
     layout.isUser = isUser;
     layout.hasImage = hasImage;
 
@@ -261,10 +267,14 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
     layout.timeFrame = CGRectMake(timeX, CGRectGetMaxY(layout.bubbleFrame) + 2.0, timeSize.width + 2.0, 14.0);
     layout.totalHeight = CGRectGetMaxY(layout.bubbleFrame) + 2.0 + 14.0 + 6.0;
 
-    if ([cache count] > 400) {
+    // Keep only the newest layout per message object so streaming does not accumulate
+    // hundreds of attributed strings on low-memory devices.
+    if ([cache count] > 300 && ![cache objectForKey:pointerKey]) {
         [cache removeAllObjects];
     }
-    [cache setObject:layout forKey:key];
+    NSMutableDictionary *entry = [NSMutableDictionary dictionary];
+    [entry setObject:layout forKey:styleKey];
+    [cache setObject:entry forKey:pointerKey];
     return layout;
 }
 
