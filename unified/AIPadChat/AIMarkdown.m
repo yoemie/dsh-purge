@@ -277,6 +277,424 @@ static void AIMDAppendCodeBlock(NSMutableAttributedString *out, NSArray *codeLin
     }
 }
 
+#pragma mark - Markdown tables (GFM pipe tables)
+
+#define AIMD_TABLE_MAX_COLUMNS 10
+#define AIMD_TABLE_MAX_ROWS 200
+
+static const CGFloat AIMDTablePadH = 6.0;
+static const CGFloat AIMDTablePadV = 5.0;
+
+static NSArray *AIMDSplitTableRow(NSString *line)
+{
+    NSMutableArray *cells = [NSMutableArray array];
+    NSMutableString *cur = [[[NSMutableString alloc] init] autorelease];
+    NSUInteger n = [line length];
+    for (NSUInteger i = 0; i < n; i++) {
+        unichar c = [line characterAtIndex:i];
+        if (c == '\\' && i + 1 < n) {
+            unichar next = [line characterAtIndex:i + 1];
+            [cur appendFormat:@"%C%C", c, next];
+            i++;
+            continue;
+        }
+        if (c == '|') {
+            [cells addObject:[[cur copy] autorelease]];
+            [cur setString:@""];
+            continue;
+        }
+        [cur appendFormat:@"%C", c];
+    }
+    [cells addObject:[[cur copy] autorelease]];
+
+    NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSMutableArray *trimmed = [NSMutableArray arrayWithCapacity:[cells count]];
+    for (NSString *s in cells) {
+        [trimmed addObject:[s stringByTrimmingCharactersInSet:ws]];
+    }
+    NSString *tline = [line stringByTrimmingCharactersInSet:ws];
+    if ([tline hasPrefix:@"|"] && [trimmed count] > 0 && [[trimmed objectAtIndex:0] length] == 0) {
+        [trimmed removeObjectAtIndex:0];
+    }
+    if ([tline hasSuffix:@"|"] && [trimmed count] > 0 && [[trimmed lastObject] length] == 0) {
+        [trimmed removeLastObject];
+    }
+    return trimmed;
+}
+
+static BOOL AIMDIsTableSeparatorLine(NSString *line)
+{
+    NSString *t = AIMDTrim(line);
+    if ([t length] == 0) {
+        return NO;
+    }
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"|-: \t"];
+    if ([[t stringByTrimmingCharactersInSet:allowed] length] > 0) {
+        return NO;
+    }
+    if ([t rangeOfString:@"-"].location == NSNotFound) {
+        return NO;
+    }
+    NSArray *cells = AIMDSplitTableRow(t);
+    if ([cells count] == 0) {
+        return NO;
+    }
+    for (NSString *cell in cells) {
+        NSUInteger len = [cell length];
+        if (len == 0) {
+            return NO;
+        }
+        NSUInteger start = 0;
+        NSUInteger end = len;
+        if ([cell characterAtIndex:0] == ':') {
+            start = 1;
+        }
+        if (end > start && [cell characterAtIndex:end - 1] == ':') {
+            end -= 1;
+        }
+        if (end <= start) {
+            return NO;
+        }
+        for (NSUInteger i = start; i < end; i++) {
+            if ([cell characterAtIndex:i] != '-') {
+                return NO;
+            }
+        }
+    }
+    return YES;
+}
+
+static NSTextAlignment AIMDTableAlignment(NSString *cell)
+{
+    BOOL left = [cell hasPrefix:@":"];
+    BOOL right = [cell hasSuffix:@":"];
+    if (left && right) {
+        return NSTextAlignmentCenter;
+    }
+    if (right) {
+        return NSTextAlignmentRight;
+    }
+    return NSTextAlignmentLeft;
+}
+
+static CGFloat AIMDMeasureTableWidth(NSAttributedString *as, CGFloat maxWidth)
+{
+    if ([as length] == 0) {
+        return 0.0;
+    }
+    return [as boundingRectWithSize:CGSizeMake(maxWidth, CGFLOAT_MAX)
+                            options:(NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading)
+                            context:nil].size.width;
+}
+
+static CGFloat AIMDMeasureTableHeight(NSAttributedString *as, CGFloat maxWidth)
+{
+    if ([as length] == 0) {
+        return 0.0;
+    }
+    return [as boundingRectWithSize:CGSizeMake(maxWidth, CGFLOAT_MAX)
+                            options:(NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading)
+                            context:nil].size.height;
+}
+
+static NSArray *AIMDBuildTableRowCells(NSArray *rawCells,
+                                       NSUInteger colCount,
+                                       NSArray *alignments,
+                                       BOOL isHeader,
+                                       CGFloat tableSize,
+                                       UIColor *textColor,
+                                       UIColor *accentColor,
+                                       UIColor *codeBg,
+                                       UIColor *codeText)
+{
+    UIFont *font = AIMDSystemFont(tableSize, isHeader, NO);
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity:colCount];
+    for (NSUInteger c = 0; c < colCount; c++) {
+        NSString *raw = (c < [rawCells count]) ? [rawCells objectAtIndex:c] : @"";
+        NSMutableAttributedString *cell = [[[NSMutableAttributedString alloc] init] autorelease];
+        if ([raw length] == 0) {
+            NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
+                                   font, NSFontAttributeName,
+                                   textColor, NSForegroundColorAttributeName,
+                                   nil];
+            AIMDAppendChunk(cell, @" ", attrs);
+        } else {
+            AIMDAppendInline(cell, raw, tableSize, isHeader, NO, textColor, accentColor, codeBg, codeText);
+        }
+        NSTextAlignment alignment = NSTextAlignmentLeft;
+        if (c < [alignments count]) {
+            alignment = (NSTextAlignment)[[alignments objectAtIndex:c] integerValue];
+        }
+        NSMutableParagraphStyle *ps = [[[NSMutableParagraphStyle alloc] init] autorelease];
+        ps.alignment = alignment;
+        ps.lineBreakMode = NSLineBreakByWordWrapping;
+        ps.lineSpacing = 1.0;
+        if ([cell length] > 0) {
+            [cell addAttribute:NSParagraphStyleAttributeName value:ps range:NSMakeRange(0, [cell length])];
+        }
+        [result addObject:cell];
+    }
+    return result;
+}
+
+static AIMDTable *AIMDBuildTable(NSArray *headerRaw,
+                                 NSArray *sepRaw,
+                                 NSArray *bodyRowsRaw,
+                                 CGFloat baseSize,
+                                 UIColor *textColor,
+                                 UIColor *accentColor,
+                                 UIColor *codeBg,
+                                 UIColor *codeText,
+                                 CGFloat maxWidth)
+{
+    if ([headerRaw count] == 0) {
+        return nil;
+    }
+    NSUInteger colCount = [headerRaw count];
+    if ([sepRaw count] > colCount) {
+        colCount = [sepRaw count];
+    }
+    for (NSArray *row in bodyRowsRaw) {
+        if ([row count] > colCount) {
+            colCount = [row count];
+        }
+    }
+    if (colCount > AIMD_TABLE_MAX_COLUMNS) {
+        colCount = AIMD_TABLE_MAX_COLUMNS;
+    }
+    if (colCount == 0) {
+        return nil;
+    }
+
+    NSMutableArray *alignments = [NSMutableArray arrayWithCapacity:colCount];
+    for (NSUInteger c = 0; c < colCount; c++) {
+        NSTextAlignment al = NSTextAlignmentLeft;
+        if (c < [sepRaw count]) {
+            al = AIMDTableAlignment([sepRaw objectAtIndex:c]);
+        }
+        [alignments addObject:[NSNumber numberWithInteger:(NSInteger)al]];
+    }
+
+    CGFloat tableSize = MAX(13.0, baseSize - 1.0);
+    NSArray *headerCells = AIMDBuildTableRowCells(headerRaw, colCount, alignments, YES, tableSize, textColor, accentColor, codeBg, codeText);
+    NSMutableArray *bodyRows = [NSMutableArray arrayWithCapacity:[bodyRowsRaw count]];
+    for (NSArray *rawRow in bodyRowsRaw) {
+        [bodyRows addObject:AIMDBuildTableRowCells(rawRow, colCount, alignments, NO, tableSize, textColor, accentColor, codeBg, codeText)];
+    }
+
+    // Natural single-line column widths (content + cell padding).
+    CGFloat naturals[AIMD_TABLE_MAX_COLUMNS];
+    CGFloat naturalSum = 0.0;
+    for (NSUInteger c = 0; c < colCount; c++) {
+        CGFloat w = ceilf(AIMDMeasureTableWidth([headerCells objectAtIndex:c], CGFLOAT_MAX));
+        for (NSArray *row in bodyRows) {
+            NSAttributedString *cell = [row objectAtIndex:c];
+            w = MAX(w, ceilf(AIMDMeasureTableWidth(cell, CGFLOAT_MAX)));
+        }
+        w += AIMDTablePadH * 2.0;
+        if (w < 28.0) {
+            w = 28.0;
+        }
+        naturals[c] = w;
+        naturalSum += w;
+    }
+
+    CGFloat limit = MAX(120.0, maxWidth);
+    CGFloat widthsD[AIMD_TABLE_MAX_COLUMNS];
+    if (naturalSum <= limit) {
+        for (NSUInteger c = 0; c < colCount; c++) {
+            widthsD[c] = naturals[c];
+        }
+    } else {
+        CGFloat mins[AIMD_TABLE_MAX_COLUMNS];
+        CGFloat minSum = 0.0;
+        for (NSUInteger c = 0; c < colCount; c++) {
+            mins[c] = MIN(naturals[c], 40.0);
+            minSum += mins[c];
+        }
+        if (minSum >= limit) {
+            for (NSUInteger c = 0; c < colCount; c++) {
+                widthsD[c] = naturals[c] * (limit / naturalSum);
+            }
+        } else {
+            BOOL fixed[AIMD_TABLE_MAX_COLUMNS];
+            for (NSUInteger c = 0; c < colCount; c++) {
+                widthsD[c] = mins[c];
+                fixed[c] = NO;
+            }
+            for (NSUInteger iter = 0; iter < colCount + 1; iter++) {
+                CGFloat fixedSum = 0.0;
+                CGFloat freeNat = 0.0;
+                for (NSUInteger c = 0; c < colCount; c++) {
+                    if (fixed[c]) {
+                        fixedSum += widthsD[c];
+                    } else {
+                        freeNat += naturals[c];
+                    }
+                }
+                if (freeNat <= 0.0) {
+                    break;
+                }
+                CGFloat scale = (limit - fixedSum) / freeNat;
+                BOOL changed = NO;
+                for (NSUInteger c = 0; c < colCount; c++) {
+                    if (!fixed[c]) {
+                        CGFloat w = naturals[c] * scale;
+                        if (w <= mins[c]) {
+                            widthsD[c] = mins[c];
+                            fixed[c] = YES;
+                            changed = YES;
+                        } else {
+                            widthsD[c] = w;
+                        }
+                    }
+                }
+                if (!changed) {
+                    break;
+                }
+            }
+        }
+    }
+
+    CGFloat rawSum = 0.0;
+    for (NSUInteger c = 0; c < colCount; c++) {
+        rawSum += widthsD[c];
+    }
+    NSInteger target = (NSInteger)floor(MIN(rawSum, limit) + 0.0001);
+    if (target < (NSInteger)colCount) {
+        target = (NSInteger)colCount;
+    }
+    NSMutableArray *colWidths = [NSMutableArray arrayWithCapacity:colCount];
+    NSInteger assigned = 0;
+    NSInteger widestIndex = 0;
+    CGFloat widest = -1.0;
+    for (NSUInteger c = 0; c < colCount; c++) {
+        NSInteger wi = (NSInteger)floor(widthsD[c]);
+        if (wi < 1) {
+            wi = 1;
+        }
+        [colWidths addObject:[NSNumber numberWithInteger:wi]];
+        assigned += wi;
+        if (widthsD[c] > widest) {
+            widest = widthsD[c];
+            widestIndex = (NSInteger)c;
+        }
+    }
+    NSInteger diff = target - assigned;
+    while (diff > 0) {
+        NSInteger wi = [[colWidths objectAtIndex:(NSUInteger)widestIndex] integerValue] + 1;
+        [colWidths replaceObjectAtIndex:(NSUInteger)widestIndex withObject:[NSNumber numberWithInteger:wi]];
+        diff--;
+    }
+    while (diff < 0) {
+        NSInteger picked = -1;
+        NSInteger maxW = 1;
+        for (NSUInteger c = 0; c < colCount; c++) {
+            NSInteger wi = [[colWidths objectAtIndex:c] integerValue];
+            if (wi > maxW) {
+                maxW = wi;
+                picked = (NSInteger)c;
+            }
+        }
+        if (picked < 0) {
+            break;
+        }
+        [colWidths replaceObjectAtIndex:(NSUInteger)picked withObject:[NSNumber numberWithInteger:maxW - 1]];
+        diff++;
+    }
+
+    NSInteger sumW = 0;
+    for (NSNumber *n in colWidths) {
+        sumW += [n integerValue];
+    }
+
+    // Row heights: header first, then body rows.
+    CGFloat minRowH = ceilf(tableSize * 1.35) + AIMDTablePadV * 2.0;
+    NSMutableArray *rowHeights = [NSMutableArray arrayWithCapacity:[bodyRows count] + 1];
+    CGFloat totalH = 0.0;
+    for (NSInteger r = -1; r < (NSInteger)[bodyRows count]; r++) {
+        NSArray *row = (r < 0) ? headerCells : [bodyRows objectAtIndex:(NSUInteger)r];
+        CGFloat rowH = minRowH;
+        for (NSUInteger c = 0; c < colCount; c++) {
+            CGFloat cw = (CGFloat)[[colWidths objectAtIndex:c] integerValue];
+            CGFloat contentW = cw - AIMDTablePadH * 2.0;
+            if (contentW < 10.0) {
+                contentW = 10.0;
+            }
+            CGFloat h = ceilf(AIMDMeasureTableHeight([row objectAtIndex:c], contentW)) + AIMDTablePadV * 2.0 + 1.0;
+            if (h > rowH) {
+                rowH = h;
+            }
+        }
+        [rowHeights addObject:[NSNumber numberWithDouble:rowH]];
+        totalH += rowH;
+    }
+
+    AIMDTable *table = [[[AIMDTable alloc] init] autorelease];
+    table.columnCount = colCount;
+    table.width = (CGFloat)sumW;
+    table.height = totalH;
+    table.columnWidths = colWidths;
+    table.rowHeights = rowHeights;
+    table.headerCells = headerCells;
+    table.bodyRows = bodyRows;
+    table.borderColor = [textColor colorWithAlphaComponent:0.32];
+    table.headerFillColor = [accentColor colorWithAlphaComponent:0.16];
+    table.alternateFillColor = [textColor colorWithAlphaComponent:0.045];
+    return table;
+}
+
+static void AIMDFlushTextBlock(NSMutableArray *blocks,
+                               NSMutableArray *textLines,
+                               UIFont *baseFont,
+                               UIColor *textColor,
+                               UIColor *secondaryColor,
+                               UIColor *accentColor,
+                               UIColor *codeBg,
+                               UIColor *codeText,
+                               CGFloat maxWidth)
+{
+    while ([textLines count] > 0 && [AIMDTrim([textLines lastObject]) length] == 0) {
+        [textLines removeLastObject];
+    }
+    while ([textLines count] > 0 && [AIMDTrim([textLines objectAtIndex:0]) length] == 0) {
+        [textLines removeObjectAtIndex:0];
+    }
+    if ([textLines count] == 0) {
+        return;
+    }
+    NSString *chunk = [textLines componentsJoinedByString:@"\n"];
+    NSAttributedString *attr = [AIMarkdown renderMarkdown:chunk
+                                                     font:baseFont
+                                                textColor:textColor
+                                           secondaryColor:secondaryColor
+                                              accentColor:accentColor
+                                              codeBgColor:codeBg
+                                            codeTextColor:codeText];
+    if ([attr length] == 0) {
+        return;
+    }
+    CGSize sz = [attr boundingRectWithSize:CGSizeMake(maxWidth, CGFLOAT_MAX)
+                                   options:(NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading)
+                                   context:nil].size;
+    AIMDBlock *block = [[[AIMDBlock alloc] init] autorelease];
+    block.kind = AIMDBlockKindText;
+    block.text = attr;
+    block.size = CGSizeMake(MIN(ceilf(sz.width), maxWidth), ceilf(sz.height));
+    [blocks addObject:block];
+}
+
+@implementation AIMDBlock
+
+- (void)dealloc
+{
+    [_text release];
+    [_table release];
+    [super dealloc];
+}
+
+@end
+
 @implementation AIMarkdown
 
 + (NSAttributedString *)plainText:(NSString *)text font:(UIFont *)font color:(UIColor *)color
@@ -458,6 +876,111 @@ static void AIMDAppendCodeBlock(NSMutableAttributedString *out, NSArray *codeLin
         [out deleteCharactersInRange:NSMakeRange([out length] - 1, 1)];
     }
     return out;
+}
+
++ (NSArray *)renderBlocks:(NSString *)text
+                     font:(UIFont *)baseFont
+                textColor:(UIColor *)textColor
+           secondaryColor:(UIColor *)secondaryColor
+              accentColor:(UIColor *)accentColor
+              codeBgColor:(UIColor *)codeBgColor
+            codeTextColor:(UIColor *)codeTextColor
+                 maxWidth:(CGFloat)maxWidth
+{
+    NSMutableArray *blocks = [NSMutableArray array];
+    if ([text length] == 0) {
+        return blocks;
+    }
+    if (maxWidth < 80.0) {
+        maxWidth = 80.0;
+    }
+    CGFloat baseSize = baseFont ? baseFont.pointSize : 17.0;
+    NSString *norm = [text stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
+    norm = [norm stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
+    NSArray *lines = [norm componentsSeparatedByString:@"\n"];
+    NSUInteger count = [lines count];
+    NSMutableArray *textLines = [NSMutableArray array];
+    BOOL inCode = NO;
+    BOOL afterTable = NO;
+    NSUInteger idx = 0;
+
+    while (idx < count) {
+        NSString *line = [lines objectAtIndex:idx];
+        NSString *trimmed = AIMDTrim(line);
+
+        if (inCode) {
+            [textLines addObject:line];
+            if ([trimmed hasPrefix:@"```"]) {
+                inCode = NO;
+            }
+            idx++;
+            continue;
+        }
+        if ([trimmed hasPrefix:@"```"]) {
+            inCode = YES;
+            afterTable = NO;
+            [textLines addObject:line];
+            idx++;
+            continue;
+        }
+
+        // GFM pipe table: header row + delimiter row with matching cell counts.
+        if (idx + 1 < count && ![trimmed hasPrefix:@">"] && [line rangeOfString:@"|"].location != NSNotFound) {
+            NSString *nextLine = [lines objectAtIndex:idx + 1];
+            if (AIMDIsTableSeparatorLine(nextLine)) {
+                NSArray *headerRaw = AIMDSplitTableRow(line);
+                NSArray *sepRaw = AIMDSplitTableRow(nextLine);
+                if ([headerRaw count] > 0 && [headerRaw count] == [sepRaw count]) {
+                    AIMDFlushTextBlock(blocks, textLines, baseFont, textColor, secondaryColor, accentColor, codeBgColor, codeTextColor, maxWidth);
+                    [textLines removeAllObjects];
+
+                    NSMutableArray *bodyRowsRaw = [NSMutableArray array];
+                    NSUInteger j = idx + 2;
+                    while (j < count && [bodyRowsRaw count] < AIMD_TABLE_MAX_ROWS) {
+                        NSString *bline = [lines objectAtIndex:j];
+                        NSString *bt = AIMDTrim(bline);
+                        if ([bt length] == 0 || [bt hasPrefix:@"```"] || [bt hasPrefix:@">"]) {
+                            break;
+                        }
+                        if ([bline rangeOfString:@"|"].location == NSNotFound) {
+                            break;
+                        }
+                        NSArray *cells = AIMDSplitTableRow(bline);
+                        if ([cells count] == 0) {
+                            break;
+                        }
+                        [bodyRowsRaw addObject:cells];
+                        j++;
+                    }
+
+                    AIMDTable *table = AIMDBuildTable(headerRaw, sepRaw, bodyRowsRaw, baseSize, textColor, accentColor, codeBgColor, codeTextColor, maxWidth);
+                    if (table) {
+                        AIMDBlock *block = [[[AIMDBlock alloc] init] autorelease];
+                        block.kind = AIMDBlockKindTable;
+                        block.table = table;
+                        block.size = CGSizeMake(table.width, table.height);
+                        [blocks addObject:block];
+                    }
+                    afterTable = YES;
+                    idx = j;
+                    continue;
+                }
+            }
+        }
+
+        if (afterTable && [trimmed length] == 0) {
+            idx++;
+            continue;
+        }
+        if ([trimmed length] > 0) {
+            afterTable = NO;
+        }
+        [textLines addObject:line];
+        idx++;
+    }
+
+    AIMDFlushTextBlock(blocks, textLines, baseFont, textColor, secondaryColor, accentColor, codeBgColor, codeTextColor, maxWidth);
+    return blocks;
 }
 
 @end

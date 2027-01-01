@@ -6,6 +6,22 @@
 #import "AIMarkdown.h"
 #import <QuartzCore/QuartzCore.h>
 
+@interface AICellBlockLayout : NSObject
+@property (nonatomic, assign) AIMDBlockKind kind;
+@property (nonatomic, assign) CGRect frame;
+@property (nonatomic, retain) NSAttributedString *text;
+@property (nonatomic, retain) AIMDTable *table;
+@end
+
+@implementation AICellBlockLayout
+- (void)dealloc
+{
+    [_text release];
+    [_table release];
+    [super dealloc];
+}
+@end
+
 @interface AICellLayout : NSObject
 @property (nonatomic, assign) CGRect bubbleFrame;
 @property (nonatomic, assign) CGRect imageFrame;
@@ -17,12 +33,14 @@
 @property (nonatomic, assign) BOOL hasReasoning;
 @property (nonatomic, assign) BOOL hasTool;
 @property (nonatomic, assign) BOOL hasText;
+@property (nonatomic, assign) BOOL hasBlocks;
 @property (nonatomic, assign) BOOL isUser;
 @property (nonatomic, assign) BOOL isToolResult;
 @property (nonatomic, assign) CGFloat totalHeight;
 @property (nonatomic, retain) NSAttributedString *reasoningText;
 @property (nonatomic, retain) NSAttributedString *toolText;
 @property (nonatomic, retain) NSAttributedString *messageText;
+@property (nonatomic, retain) NSArray *messageBlocks;
 @property (nonatomic, copy) NSString *timeString;
 @end
 
@@ -32,6 +50,7 @@
     [_reasoningText release];
     [_toolText release];
     [_messageText release];
+    [_messageBlocks release];
     [_timeString release];
     [super dealloc];
 }
@@ -53,6 +72,8 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
 @property (nonatomic, retain) UILabel *messageLabel;
 @property (nonatomic, retain) UILabel *timeLabel;
 @property (nonatomic, retain) UIImageView *bubbleImageView;
+@property (nonatomic, retain) NSMutableArray *blockTextLabels;
+@property (nonatomic, retain) NSMutableArray *blockTableViews;
 @end
 
 @implementation MessageCell
@@ -95,6 +116,9 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
         self.bubbleImageView.clipsToBounds = YES;
         self.bubbleImageView.layer.cornerRadius = 8.0;
         [self.bubbleView addSubview:self.bubbleImageView];
+
+        self.blockTextLabels = [NSMutableArray array];
+        self.blockTableViews = [NSMutableArray array];
 
         self.timeLabel = [[[UILabel alloc] initWithFrame:CGRectZero] autorelease];
         self.timeLabel.backgroundColor = [UIColor clearColor];
@@ -297,28 +321,89 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
     CGFloat textWidth = 0.0;
     CGFloat textHeight = 0.0;
     if (hasText) {
-        NSAttributedString *attr = nil;
         if (placeholder) {
-            attr = [AIMarkdown plainText:displayText font:baseFont color:theme.textSecondary];
+            NSAttributedString *attr = [AIMarkdown plainText:displayText font:baseFont color:theme.textSecondary];
+            CGSize tsz = [attr boundingRectWithSize:CGSizeMake(textLimit, CGFLOAT_MAX)
+                                            options:drawingOptions
+                                            context:nil].size;
+            textWidth = ceilf(tsz.width);
+            textHeight = ceilf(tsz.height) + 2.0;
+            if (textHeight < baseSize + 4.0) {
+                textHeight = baseSize + 6.0;
+            }
+            layout.messageText = attr;
+            layout.hasText = YES;
         } else {
-            attr = [AIMarkdown renderMarkdown:displayText
-                                         font:baseFont
-                                    textColor:textColor
-                               secondaryColor:(isUser ? textColor : theme.textSecondary)
-                                  accentColor:linkColor
-                                  codeBgColor:codeBg
-                                codeTextColor:codeText];
+            NSArray *blocks = [AIMarkdown renderBlocks:displayText
+                                                  font:baseFont
+                                             textColor:textColor
+                                        secondaryColor:(isUser ? textColor : theme.textSecondary)
+                                           accentColor:linkColor
+                                           codeBgColor:codeBg
+                                         codeTextColor:codeText
+                                              maxWidth:textLimit];
+            BOOL hasTable = NO;
+            for (AIMDBlock *b in blocks) {
+                if (b.kind == AIMDBlockKindTable) {
+                    hasTable = YES;
+                    break;
+                }
+            }
+            if (hasTable) {
+                NSMutableArray *blockLayouts = [NSMutableArray arrayWithCapacity:[blocks count]];
+                CGFloat cy = 0.0;
+                CGFloat maxW = 0.0;
+                BOOL firstBlock = YES;
+                for (AIMDBlock *b in blocks) {
+                    if (!firstBlock) {
+                        cy += 8.0;
+                    }
+                    firstBlock = NO;
+                    AICellBlockLayout *bl = [[[AICellBlockLayout alloc] init] autorelease];
+                    bl.kind = b.kind;
+                    if (b.kind == AIMDBlockKindTable) {
+                        bl.table = b.table;
+                    } else {
+                        bl.text = b.text;
+                    }
+                    bl.frame = CGRectMake(0.0, cy, b.size.width, b.size.height);
+                    if (b.size.width > maxW) {
+                        maxW = b.size.width;
+                    }
+                    cy += b.size.height;
+                    [blockLayouts addObject:bl];
+                }
+                textWidth = ceilf(MIN(maxW, textLimit));
+                textHeight = ceilf(cy) + 2.0;
+                if (textHeight < baseSize + 4.0) {
+                    textHeight = baseSize + 6.0;
+                }
+                layout.messageBlocks = blockLayouts;
+                layout.hasBlocks = YES;
+                layout.hasText = YES;
+            } else {
+                NSAttributedString *attr = nil;
+                for (AIMDBlock *b in blocks) {
+                    if (b.kind == AIMDBlockKindText && [b.text length] > 0) {
+                        attr = b.text;
+                        break;
+                    }
+                }
+                if (!attr) {
+                    attr = [AIMarkdown plainText:@"" font:baseFont color:textColor];
+                }
+                CGSize tsz = [attr boundingRectWithSize:CGSizeMake(textLimit, CGFLOAT_MAX)
+                                                options:drawingOptions
+                                                context:nil].size;
+                textWidth = ceilf(tsz.width);
+                textHeight = ceilf(tsz.height) + 2.0;
+                if (textHeight < baseSize + 4.0) {
+                    textHeight = baseSize + 6.0;
+                }
+                layout.messageText = attr;
+                layout.hasText = YES;
+            }
         }
-        CGSize tsz = [attr boundingRectWithSize:CGSizeMake(textLimit, CGFLOAT_MAX)
-                                        options:drawingOptions
-                                        context:nil].size;
-        textWidth = ceilf(tsz.width);
-        textHeight = ceilf(tsz.height) + 2.0;
-        if (textHeight < baseSize + 4.0) {
-            textHeight = baseSize + 6.0;
-        }
-        layout.messageText = attr;
-        layout.hasText = YES;
     }
 
     // --- Image ---
@@ -393,6 +478,31 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
     return [self layoutForMessage:message tableWidth:tableWidth].totalHeight;
 }
 
+- (UILabel *)blockLabelAtIndex:(NSUInteger)index
+{
+    while ([self.blockTextLabels count] <= index) {
+        UILabel *label = [[[UILabel alloc] initWithFrame:CGRectZero] autorelease];
+        label.backgroundColor = [UIColor clearColor];
+        label.numberOfLines = 0;
+        label.lineBreakMode = NSLineBreakByWordWrapping;
+        label.userInteractionEnabled = NO;
+        [self.bubbleView addSubview:label];
+        [self.blockTextLabels addObject:label];
+    }
+    return [self.blockTextLabels objectAtIndex:index];
+}
+
+- (AIMDTableView *)blockTableViewAtIndex:(NSUInteger)index
+{
+    while ([self.blockTableViews count] <= index) {
+        AIMDTableView *tableView = [[[AIMDTableView alloc] initWithFrame:CGRectZero] autorelease];
+        tableView.userInteractionEnabled = NO;
+        [self.bubbleView addSubview:tableView];
+        [self.blockTableViews addObject:tableView];
+    }
+    return [self.blockTableViews objectAtIndex:index];
+}
+
 - (void)configureWithMessage:(AIMessage *)message tableWidth:(CGFloat)tableWidth
 {
     AICellLayout *layout = [[self class] layoutForMessage:message tableWidth:tableWidth];
@@ -430,13 +540,46 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
         self.toolLabel.frame = CGRectZero;
     }
 
-    self.messageLabel.hidden = !layout.hasText;
-    if (layout.hasText) {
+    BOOL showPlainLabel = (layout.hasText && !layout.hasBlocks);
+    self.messageLabel.hidden = !showPlainLabel;
+    if (showPlainLabel) {
         self.messageLabel.attributedText = layout.messageText;
         self.messageLabel.frame = layout.textFrame;
     } else {
         self.messageLabel.attributedText = nil;
         self.messageLabel.frame = CGRectZero;
+    }
+
+    NSUInteger textBlockIndex = 0;
+    NSUInteger tableBlockIndex = 0;
+    if (layout.hasBlocks) {
+        for (AICellBlockLayout *bl in layout.messageBlocks) {
+            CGRect blockFrame = CGRectOffset(bl.frame, layout.textFrame.origin.x, layout.textFrame.origin.y);
+            if (bl.kind == AIMDBlockKindTable) {
+                AIMDTableView *tableView = [self blockTableViewAtIndex:tableBlockIndex++];
+                tableView.table = bl.table;
+                tableView.frame = blockFrame;
+                tableView.hidden = NO;
+                [tableView setNeedsDisplay];
+            } else {
+                UILabel *label = [self blockLabelAtIndex:textBlockIndex++];
+                label.attributedText = bl.text;
+                label.frame = blockFrame;
+                label.hidden = NO;
+            }
+        }
+    }
+    for (NSUInteger i = textBlockIndex; i < [self.blockTextLabels count]; i++) {
+        UILabel *label = [self.blockTextLabels objectAtIndex:i];
+        label.attributedText = nil;
+        label.frame = CGRectZero;
+        label.hidden = YES;
+    }
+    for (NSUInteger i = tableBlockIndex; i < [self.blockTableViews count]; i++) {
+        AIMDTableView *tableView = [self.blockTableViews objectAtIndex:i];
+        tableView.table = nil;
+        tableView.frame = CGRectZero;
+        tableView.hidden = YES;
     }
 
     if (layout.hasImage) {
@@ -464,6 +607,8 @@ static NSMutableDictionary *AIMessageLayoutCache(void)
     [_messageLabel release];
     [_timeLabel release];
     [_bubbleImageView release];
+    [_blockTextLabels release];
+    [_blockTableViews release];
     [super dealloc];
 }
 
