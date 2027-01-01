@@ -1,8 +1,8 @@
 #!/bin/bash
 # Build jailbreak-installable IPAs for iPad mini 1 (A1455, armv7, iOS 9.3.5):
 #   1. LegacyGPT 3.0 with native in-app CORS bypass (armv7)
-#   2. AIPadChat Unified 2.2: native Objective-C client (fork of AIPadChat) with
-#      streaming, markdown, reasoning display, history, images, model list,
+#   2. AIPadChat Unified 2.3: native Objective-C client (fork of AIPadChat) with
+#      streaming, markdown incl. GFM tables, reasoning display, history, images, model list,
 #      reasoning effort, 5 themes and 4 font sizes. armv7, min iOS 6.0, ldid fake-signed.
 set -euo pipefail
 
@@ -102,8 +102,8 @@ python3 "$ROOT/scripts/pack_legacygpt.py" \
   "$WORK/lg/base.ipa" "$WORK/lg/index_v3.html" "$WORK/lg/LegacyGPT" "$LG_OUT"
 ls -l "$LG_OUT"
 
-# ----------------------------------------------------- AIPadChat Unified 2.2
-section "2/2 AIPadChat Unified 2.2 from source (armv7, iOS 6.0+)"
+# ----------------------------------------------------- AIPadChat Unified 2.3
+section "2/2 AIPadChat Unified 2.3 from source (armv7, iOS 6.0+)"
 UNIFIED_DIR="$ROOT/unified"
 SRC_DIR="$UNIFIED_DIR/AIPadChat"
 rm -rf "$WORK/unified"
@@ -147,9 +147,20 @@ else
   echo "WARN: no icon master at $ICON_MASTER"
 fi
 
-UNIFIED_OUT="$DIST/AIPadChat-Unified-2.2-armv7.ipa"
+UNIFIED_OUT="$DIST/AIPadChat-Unified-2.3-armv7.ipa"
 (cd "$UB" && COPYFILE_DISABLE=1 zip -qry "$UNIFIED_OUT" Payload)
 ls -l "$UNIFIED_OUT"
+
+# Optional armv7 screen-capture helper used only for on-device SSH testing.
+if [ -f "$ROOT/tools/screenshot.m" ]; then
+  if clang "${ARM7_FLAGS[@]}" "$ROOT/tools/screenshot.m" -framework UIKit -framework Foundation -framework CoreGraphics -o "$DIST/screenshot-armv7" 2>"$WORK/screenshot_build.log"; then
+    ldid -S "$DIST/screenshot-armv7" || true
+    echo "screenshot helper: $(ls -l "$DIST/screenshot-armv7")"
+  else
+    echo "WARN: screenshot helper failed to build (non-fatal)"
+    cat "$WORK/screenshot_build.log" || true
+  fi
+fi
 
 # -------------------------------------------------------------------- verify
 section "3/3 Verify artifacts"
@@ -170,7 +181,7 @@ VERIFY_TXT="$DIST/verify.txt"
   strings "$LG_BIN" | grep -E "LGCORSHandled|Access-Control-Allow-Origin|lg_register_cors_protocol" | sort -u || true
 
   echo
-  echo "== AIPadChat Unified 2.2 IPA =="
+  echo "== AIPadChat Unified 2.3 IPA =="
   unzip -l "$UNIFIED_OUT"
   UBIN="$WORK/verify/unified/Payload/AIPadChat.app/AIPadChat"
   echo "--- Unified binary ---"
@@ -185,7 +196,7 @@ VERIFY_TXT="$DIST/verify.txt"
 section "4/4 SHA256"
 (
   cd "$DIST"
-  shasum -a 256 LegacyGPT-3.0-CORSBypass-armv7.ipa AIPadChat-Unified-2.2-armv7.ipa | tee SHA256SUMS.txt
+  shasum -a 256 LegacyGPT-3.0-CORSBypass-armv7.ipa AIPadChat-Unified-2.3-armv7.ipa | tee SHA256SUMS.txt
 )
 
 echo

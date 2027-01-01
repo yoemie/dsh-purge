@@ -491,7 +491,7 @@ static AIMDTable *AIMDBuildTable(NSArray *headerRaw,
             NSAttributedString *cell = [row objectAtIndex:c];
             w = MAX(w, ceilf(AIMDMeasureTableWidth(cell, CGFLOAT_MAX)));
         }
-        w += AIMDTablePadH * 2.0;
+        w += AIMDTablePadH * 2.0 + 2.0;
         if (w < 28.0) {
             w = 28.0;
         }
@@ -509,7 +509,9 @@ static AIMDTable *AIMDBuildTable(NSArray *headerRaw,
         CGFloat mins[AIMD_TABLE_MAX_COLUMNS];
         CGFloat minSum = 0.0;
         for (NSUInteger c = 0; c < colCount; c++) {
-            mins[c] = MIN(naturals[c], 40.0);
+            // Keep short columns (e.g. two-character Chinese headers) at their natural
+            // width; only squeeze wide columns.
+            mins[c] = MIN(naturals[c], 64.0);
             minSum += mins[c];
         }
         if (minSum >= limit) {
