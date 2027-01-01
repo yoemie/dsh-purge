@@ -50,7 +50,8 @@ static NSString *const kLGCORSHandled = @"LGCORSHandled";
     NSMutableURLRequest *mutable = [request mutableCopy];
     [NSURLProtocol setProperty:@YES forKey:kLGCORSHandled inRequest:mutable];
     self.connection = [[NSURLConnection alloc] initWithRequest:mutable delegate:self startImmediately:NO];
-    [self.connection scheduleInRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    /* UIWebView may invoke NSURLProtocol on its WebThread; use that thread's run loop. */
+    [self.connection scheduleInRunLoop:[NSRunLoop currentRunLoop] forMode:NSRunLoopCommonModes];
     [self.connection start];
 }
 
