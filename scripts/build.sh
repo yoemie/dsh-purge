@@ -20,7 +20,16 @@ LG_MAIN_URL="https://raw.githubusercontent.com/Phntmdev1/LegacyGPT/main/ios/main
 # ---------------------------------------------------------------- dependencies
 section "0. Prepare ldid and theos iPhoneOS10.3.sdk"
 if ! command -v ldid >/dev/null 2>&1; then
-  brew install ldid
+  mkdir -p "$WORK/bin"
+  if [ "$(uname -m)" = "arm64" ]; then
+    LDID_URL="https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_arm64"
+  else
+    LDID_URL="https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_x86_64"
+  fi
+  echo "Downloading prebuilt ldid: $LDID_URL"
+  curl -fL --retry 5 --retry-delay 3 --connect-timeout 20 --max-time 180 -o "$WORK/bin/ldid" "$LDID_URL"
+  chmod +x "$WORK/bin/ldid"
+  export PATH="$WORK/bin:$PATH"
 fi
 command -v ldid || true
 ldid 2>&1 | head -3 || true
