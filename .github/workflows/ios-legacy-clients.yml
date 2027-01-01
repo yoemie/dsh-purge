@@ -1,0 +1,56 @@
+name: Build legacy iOS AI clients (iPad mini 1 / iOS 9.3.5)
+
+on:
+  push:
+    branches:
+      - ci/ios-legacy-client-build
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-legacy-clients-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Environment info
+        shell: bash
+        run: |
+          uname -a
+          sw_vers || true
+          clang --version || true
+          python3 --version || true
+          which zip unzip git curl brew || true
+
+      - name: Build both clients
+        shell: bash
+        run: |
+          set -o pipefail
+          bash scripts/build.sh 2>&1 | tee build.log
+
+      - name: Publish artifacts and log to ios-artifacts branch
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rm -rf publish
+          mkdir -p publish
+          if [ -f build.log ]; then cp build.log publish/build.log; else echo "no build.log" > publish/build.log; fi
+          if [ -d dist ]; then cp -R dist/. publish/; fi
+          cd publish
+          git init -q -b ios-artifacts
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "artifacts: run ${GITHUB_RUN_NUMBER} (${GITHUB_SHA})" || echo "nothing to commit"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/ios-artifacts
