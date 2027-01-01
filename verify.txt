@@ -1,0 +1,94 @@
+== LegacyGPT 3.0 CORSBypass IPA ==
+Archive:  /Users/runner/work/dsh-purge/dsh-purge/dist/LegacyGPT-3.0-CORSBypass-armv7.ipa
+  Length      Date    Time    Name
+---------  ---------- -----   ----
+        0  01-01-2022 00:00   Payload/
+        0  01-01-2022 00:00   Payload/LegacyGPT.app/
+     4537  01-01-2022 00:00   Payload/LegacyGPT.app/Default-568h@2x.png
+     5970  01-01-2022 00:00   Payload/LegacyGPT.app/Default-667h@2x.png
+    12843  01-01-2022 00:00   Payload/LegacyGPT.app/Default-736h@3x.png
+    12800  01-01-2022 00:00   Payload/LegacyGPT.app/Default-Landscape@2x~ipad.png
+     4070  01-01-2022 00:00   Payload/LegacyGPT.app/Default-Landscape~ipad.png
+    13944  01-01-2022 00:00   Payload/LegacyGPT.app/Default-Portrait@2x~ipad.png
+     4614  01-01-2022 00:00   Payload/LegacyGPT.app/Default-Portrait~ipad.png
+     1514  01-01-2022 00:00   Payload/LegacyGPT.app/Default.png
+     3855  01-01-2022 00:00   Payload/LegacyGPT.app/Default@2x.png
+    13141  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-60@2x.png
+    22913  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-60@3x.png
+     5702  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-72.png
+    17410  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-72@2x.png
+     5985  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-76.png
+    19302  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-76@2x.png
+    22571  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-83.5@2x.png
+     2341  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-Small-40.png
+     6375  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-Small-40@2x.png
+     1464  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-Small.png
+     4010  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-Small@2x.png
+     3969  01-01-2022 00:00   Payload/LegacyGPT.app/Icon.png
+    12452  01-01-2022 00:00   Payload/LegacyGPT.app/Icon@2x.png
+    63090  01-01-2022 00:00   Payload/LegacyGPT.app/index.html
+     1909  01-01-2022 00:00   Payload/LegacyGPT.app/Info.plist
+    55920  01-01-2022 00:00   Payload/LegacyGPT.app/LegacyGPT
+        8  01-01-2022 00:00   Payload/LegacyGPT.app/PkgInfo
+---------                     -------
+   322709                     28 files
+--- LegacyGPT binary ---
+/Users/runner/work/dsh-purge/dsh-purge/work/verify/lg/Payload/LegacyGPT.app/LegacyGPT: Mach-O executable arm_v7
+      cmd LC_VERSION_MIN_IPHONEOS
+  cmdsize 16
+  version 6.0
+      sdk 6.0
+Load command 10
+--- LegacyGPT embedded markers ---
+Access-Control-Allow-Origin
+LGCORSHandled
+
+== AIPadChat Unified 2.3 IPA ==
+Archive:  /Users/runner/work/dsh-purge/dsh-purge/dist/AIPadChat-Unified-2.3-armv7.ipa
+  Length      Date    Time    Name
+---------  ---------- -----   ----
+        0  01-01-2027 16:02   Payload/
+        0  01-01-2027 16:02   Payload/AIPadChat.app/
+     1133  01-01-2027 16:02   Payload/AIPadChat.app/Icon-29.png
+    12732  01-01-2027 16:02   Payload/AIPadChat.app/Icon-76@2x.png
+     5147  01-01-2027 16:02   Payload/AIPadChat.app/Icon-40@2x.png
+     3011  01-01-2027 16:02   Payload/AIPadChat.app/Icon-29@2x.png
+     4813  01-01-2027 16:02   Payload/AIPadChat.app/Icon-76.png
+     3215  01-01-2027 16:02   Payload/AIPadChat.app/Icon-60.png
+   348480  01-01-2027 16:02   Payload/AIPadChat.app/AIPadChat
+     4398  01-01-2027 16:02   Payload/AIPadChat.app/Icon-72.png
+    11980  01-01-2027 16:02   Payload/AIPadChat.app/Icon-72@2x.png
+     9049  01-01-2027 16:02   Payload/AIPadChat.app/Icon-60@2x.png
+     2949  01-01-2027 16:02   Payload/AIPadChat.app/Icon-57.png
+     1782  01-01-2027 16:02   Payload/AIPadChat.app/Icon-40.png
+     8212  01-01-2027 16:02   Payload/AIPadChat.app/Icon-57@2x.png
+     2668  01-01-2027 16:02   Payload/AIPadChat.app/Info.plist
+        8  01-01-2027 16:02   Payload/AIPadChat.app/PkgInfo
+---------                     -------
+   419577                     17 files
+--- Unified binary ---
+/Users/runner/work/dsh-purge/dsh-purge/work/verify/unified/Payload/AIPadChat.app/AIPadChat: Mach-O executable arm_v7
+      cmd LC_VERSION_MIN_IPHONEOS
+  cmdsize 16
+  version 6.0
+      sdk 6.0
+Load command 10
+--- Unified embedded markers ---
+@"AIMDTable"
+AIMarkdown
+AIMDBlock
+AIMDTable
+AIMDTableView
+AIModelsCacheByBase
+AITheme
+calculate
+T@"AIMDTable",&,N
+T@"AIMDTable",&,N,V_table
+web_fetch
+web_search
+--- Info.plist ---
+  "CFBundleIdentifier" => "com.local.aipadchat"
+  "CFBundleShortVersionString" => "2.3"
+  "CFBundleVersion" => "23"
+  "MinimumOSVersion" => "6.0"
+  "UIViewControllerBasedStatusBarAppearance" => 0

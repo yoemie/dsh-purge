@@ -1,0 +1,206 @@
+
+========== 0. Prepare ldid and theos iPhoneOS10.3.sdk ==========
+Downloading prebuilt ldid: https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_x86_64
+  % Total    % Received % Xferd  Average Speed  Time    Time    Time   Current
+                                 Dload  Upload  Total   Spent   Left   Speed
+  0      0   0      0   0      0      0      0                              0  0      0   0      0   0      0      0      0                              0  0      0   0      0   0      0      0      0                              0
+  0      0   0      0   0      0      0      0                              0100  3.08M 100  3.08M   0      0  7.07M      0                              0100  3.08M 100  3.08M   0      0  7.07M      0                              0100  3.08M 100  3.08M   0      0  7.07M      0                              0
+/Users/runner/work/dsh-purge/dsh-purge/work/bin/ldid
+Link Identity Editor v2.1.5-procursus8
+
+Usage: ldid [-Acputype:subtype] [-a] [-C[adhoc | enforcement | expires | hard |
+Cloning into '/Users/runner/work/dsh-purge/dsh-purge/work/sdks'...
+-rw-r--r--  1 runner  staff  11183 Jan  1 16:02 /Users/runner/work/dsh-purge/dsh-purge/work/sdks/iPhoneOS10.3.sdk/usr/lib/libobjc.A.tbd
+
+========== 1/2 LegacyGPT 3.0 with native CORS bypass (armv7) ==========
+  % Total    % Received % Xferd  Average Speed  Time    Time    Time   Current
+                                 Dload  Upload  Total   Spent   Left   Speed
+  0      0   0      0   0      0      0      0                              0  0      0   0      0   0      0      0      0                              0  0      0   0      0   0      0      0      0                              0
+  0      0   0      0   0      0      0      0                              0100 159.5k 100 159.5k   0      0 513.7k      0                              0100 159.5k 100 159.5k   0      0 513.4k      0                              0100 159.5k 100 159.5k   0      0 513.1k      0                              0
+  % Total    % Received % Xferd  Average Speed  Time    Time    Time   Current
+                                 Dload  Upload  Total   Spent   Left   Speed
+  0      0   0      0   0      0      0      0                              0100  63090 100  63090   0      0 401.2k      0                              0100  63090 100  63090   0      0 400.8k      0                              0100  63090 100  63090   0      0 400.4k      0                              0
+  % Total    % Received % Xferd  Average Speed  Time    Time    Time   Current
+                                 Dload  Upload  Total   Spent   Left   Speed
+  0      0   0      0   0      0      0      0                              0100  12349 100  12349   0      0  98646      0                              0100  12349 100  12349   0      0  98524      0                              0100  12349 100  12349   0      0  98416      0                              0
+total 480
+-rw-r--r--  1 runner  staff  163407 Jan  1 16:02 base.ipa
+-rw-r--r--  1 runner  staff   63090 Jan  1 16:02 index_v3.html
+-rw-r--r--  1 runner  staff   12349 Jan  1 16:02 main_orig.c
+10
+283:extern void lg_register_cors_protocol(void);
+285:    lg_register_cors_protocol();
+/Users/runner/work/dsh-purge/dsh-purge/work/lg/LegacyGPT: Mach-O executable arm_v7
+replacing Payload/LegacyGPT.app/LegacyGPT (55920 bytes), Payload/LegacyGPT.app/index.html (63090 bytes)
+repacked IPA:
+         0  Payload/
+         0  Payload/LegacyGPT.app/
+      4537  Payload/LegacyGPT.app/Default-568h@2x.png
+      5970  Payload/LegacyGPT.app/Default-667h@2x.png
+     12843  Payload/LegacyGPT.app/Default-736h@3x.png
+     12800  Payload/LegacyGPT.app/Default-Landscape@2x~ipad.png
+      4070  Payload/LegacyGPT.app/Default-Landscape~ipad.png
+     13944  Payload/LegacyGPT.app/Default-Portrait@2x~ipad.png
+      4614  Payload/LegacyGPT.app/Default-Portrait~ipad.png
+      1514  Payload/LegacyGPT.app/Default.png
+      3855  Payload/LegacyGPT.app/Default@2x.png
+     13141  Payload/LegacyGPT.app/Icon-60@2x.png
+     22913  Payload/LegacyGPT.app/Icon-60@3x.png
+      5702  Payload/LegacyGPT.app/Icon-72.png
+     17410  Payload/LegacyGPT.app/Icon-72@2x.png
+      5985  Payload/LegacyGPT.app/Icon-76.png
+     19302  Payload/LegacyGPT.app/Icon-76@2x.png
+     22571  Payload/LegacyGPT.app/Icon-83.5@2x.png
+      2341  Payload/LegacyGPT.app/Icon-Small-40.png
+      6375  Payload/LegacyGPT.app/Icon-Small-40@2x.png
+      1464  Payload/LegacyGPT.app/Icon-Small.png
+      4010  Payload/LegacyGPT.app/Icon-Small@2x.png
+      3969  Payload/LegacyGPT.app/Icon.png
+     12452  Payload/LegacyGPT.app/Icon@2x.png
+     63090  Payload/LegacyGPT.app/index.html
+      1909  Payload/LegacyGPT.app/Info.plist
+     55920  Payload/LegacyGPT.app/LegacyGPT
+         8  Payload/LegacyGPT.app/PkgInfo
+  CFBundleIdentifier = com.phntmdev.legacygpt
+  CFBundleShortVersionString = 3.0
+  CFBundleVersion = 30
+  MinimumOSVersion = 5.0
+  UIDeviceFamily = [1, 2]
+  CFBundleExecutable = LegacyGPT
+binary size=55920 magic=cefaedfe has_corsfix=True
+-rw-r--r--  1 runner  staff  172810 Jan  1 16:02 /Users/runner/work/dsh-purge/dsh-purge/dist/LegacyGPT-3.0-CORSBypass-armv7.ipa
+
+========== 2/2 AIPadChat Unified 2.3 from source (armv7, iOS 6.0+) ==========
+CC AIClient.m
+CC AIConfig.m
+CC AIConversation.m
+CC AIMarkdown.m
+CC AIMDTable.m
+CC AIMessage.m
+CC AIStore.m
+CC AITheme.m
+CC AITool.m
+CC AIUtilities.m
+CC AppDelegate.m
+CC ChatViewController.m
+CC HistoryViewController.m
+CC main.m
+CC MessageCell.m
+CC SettingsViewController.m
+/Users/runner/work/dsh-purge/dsh-purge/work/unified/Payload/AIPadChat.app/AIPadChat: Mach-O executable arm_v7
+-rw-r--r--  1 runner  staff   1133 Jan  1 16:02 /Users/runner/work/dsh-purge/dsh-purge/work/unified/Payload/AIPadChat.app/Icon-29.png
+-rw-r--r--  1 runner  staff   3011 Jan  1 16:02 /Users/runner/work/dsh-purge/dsh-purge/work/unified/Payload/AIPadChat.app/Icon-29@2x.png
+-rw-r--r--  1 runner  staff   1782 Jan  1 16:02 /Users/runner/work/dsh-purge/dsh-purge/work/unified/Payload/AIPadChat.app/Icon-40.png
+-rw-r--r--  1 runner  staff   5147 Jan  1 16:02 /Users/runner/work/dsh-purge/dsh-purge/work/unified/Payload/AIPadChat.app/Icon-40@2x.png
+-rw-r--r--  1 runner  staff   2949 Jan  1 16:02 /Users/runner/work/dsh-purge/dsh-purge/work/unified/Payload/AIPadChat.app/Icon-57.png
+-rw-r--r--  1 runner  staff   8212 Jan  1 16:02 /Users/runner/work/dsh-purge/dsh-purge/work/unified/Payload/AIPadChat.app/Icon-57@2x.png
+-rw-r--r--  1 runner  staff   3215 Jan  1 16:02 /Users/runner/work/dsh-purge/dsh-purge/work/unified/Payload/AIPadChat.app/Icon-60.png
+-rw-r--r--  1 runner  staff   9049 Jan  1 16:02 /Users/runner/work/dsh-purge/dsh-purge/work/unified/Payload/AIPadChat.app/Icon-60@2x.png
+-rw-r--r--  1 runner  staff   4398 Jan  1 16:02 /Users/runner/work/dsh-purge/dsh-purge/work/unified/Payload/AIPadChat.app/Icon-72.png
+-rw-r--r--  1 runner  staff  11980 Jan  1 16:02 /Users/runner/work/dsh-purge/dsh-purge/work/unified/Payload/AIPadChat.app/Icon-72@2x.png
+-rw-r--r--  1 runner  staff   4813 Jan  1 16:02 /Users/runner/work/dsh-purge/dsh-purge/work/unified/Payload/AIPadChat.app/Icon-76.png
+-rw-r--r--  1 runner  staff  12732 Jan  1 16:02 /Users/runner/work/dsh-purge/dsh-purge/work/unified/Payload/AIPadChat.app/Icon-76@2x.png
+-rw-r--r--  1 runner  staff  201164 Jan  1 16:02 /Users/runner/work/dsh-purge/dsh-purge/dist/AIPadChat-Unified-2.3-armv7.ipa
+screenshot helper: -rwxr-xr-x  1 runner  staff  51120 Jan  1 16:02 /Users/runner/work/dsh-purge/dsh-purge/dist/screenshot-armv7
+
+========== 3/3 Verify artifacts ==========
+== LegacyGPT 3.0 CORSBypass IPA ==
+Archive:  /Users/runner/work/dsh-purge/dsh-purge/dist/LegacyGPT-3.0-CORSBypass-armv7.ipa
+  Length      Date    Time    Name
+---------  ---------- -----   ----
+        0  01-01-2022 00:00   Payload/
+        0  01-01-2022 00:00   Payload/LegacyGPT.app/
+     4537  01-01-2022 00:00   Payload/LegacyGPT.app/Default-568h@2x.png
+     5970  01-01-2022 00:00   Payload/LegacyGPT.app/Default-667h@2x.png
+    12843  01-01-2022 00:00   Payload/LegacyGPT.app/Default-736h@3x.png
+    12800  01-01-2022 00:00   Payload/LegacyGPT.app/Default-Landscape@2x~ipad.png
+     4070  01-01-2022 00:00   Payload/LegacyGPT.app/Default-Landscape~ipad.png
+    13944  01-01-2022 00:00   Payload/LegacyGPT.app/Default-Portrait@2x~ipad.png
+     4614  01-01-2022 00:00   Payload/LegacyGPT.app/Default-Portrait~ipad.png
+     1514  01-01-2022 00:00   Payload/LegacyGPT.app/Default.png
+     3855  01-01-2022 00:00   Payload/LegacyGPT.app/Default@2x.png
+    13141  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-60@2x.png
+    22913  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-60@3x.png
+     5702  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-72.png
+    17410  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-72@2x.png
+     5985  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-76.png
+    19302  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-76@2x.png
+    22571  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-83.5@2x.png
+     2341  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-Small-40.png
+     6375  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-Small-40@2x.png
+     1464  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-Small.png
+     4010  01-01-2022 00:00   Payload/LegacyGPT.app/Icon-Small@2x.png
+     3969  01-01-2022 00:00   Payload/LegacyGPT.app/Icon.png
+    12452  01-01-2022 00:00   Payload/LegacyGPT.app/Icon@2x.png
+    63090  01-01-2022 00:00   Payload/LegacyGPT.app/index.html
+     1909  01-01-2022 00:00   Payload/LegacyGPT.app/Info.plist
+    55920  01-01-2022 00:00   Payload/LegacyGPT.app/LegacyGPT
+        8  01-01-2022 00:00   Payload/LegacyGPT.app/PkgInfo
+---------                     -------
+   322709                     28 files
+--- LegacyGPT binary ---
+/Users/runner/work/dsh-purge/dsh-purge/work/verify/lg/Payload/LegacyGPT.app/LegacyGPT: Mach-O executable arm_v7
+      cmd LC_VERSION_MIN_IPHONEOS
+  cmdsize 16
+  version 6.0
+      sdk 6.0
+Load command 10
+--- LegacyGPT embedded markers ---
+Access-Control-Allow-Origin
+LGCORSHandled
+
+== AIPadChat Unified 2.3 IPA ==
+Archive:  /Users/runner/work/dsh-purge/dsh-purge/dist/AIPadChat-Unified-2.3-armv7.ipa
+  Length      Date    Time    Name
+---------  ---------- -----   ----
+        0  01-01-2027 16:02   Payload/
+        0  01-01-2027 16:02   Payload/AIPadChat.app/
+     1133  01-01-2027 16:02   Payload/AIPadChat.app/Icon-29.png
+    12732  01-01-2027 16:02   Payload/AIPadChat.app/Icon-76@2x.png
+     5147  01-01-2027 16:02   Payload/AIPadChat.app/Icon-40@2x.png
+     3011  01-01-2027 16:02   Payload/AIPadChat.app/Icon-29@2x.png
+     4813  01-01-2027 16:02   Payload/AIPadChat.app/Icon-76.png
+     3215  01-01-2027 16:02   Payload/AIPadChat.app/Icon-60.png
+   348480  01-01-2027 16:02   Payload/AIPadChat.app/AIPadChat
+     4398  01-01-2027 16:02   Payload/AIPadChat.app/Icon-72.png
+    11980  01-01-2027 16:02   Payload/AIPadChat.app/Icon-72@2x.png
+     9049  01-01-2027 16:02   Payload/AIPadChat.app/Icon-60@2x.png
+     2949  01-01-2027 16:02   Payload/AIPadChat.app/Icon-57.png
+     1782  01-01-2027 16:02   Payload/AIPadChat.app/Icon-40.png
+     8212  01-01-2027 16:02   Payload/AIPadChat.app/Icon-57@2x.png
+     2668  01-01-2027 16:02   Payload/AIPadChat.app/Info.plist
+        8  01-01-2027 16:02   Payload/AIPadChat.app/PkgInfo
+---------                     -------
+   419577                     17 files
+--- Unified binary ---
+/Users/runner/work/dsh-purge/dsh-purge/work/verify/unified/Payload/AIPadChat.app/AIPadChat: Mach-O executable arm_v7
+      cmd LC_VERSION_MIN_IPHONEOS
+  cmdsize 16
+  version 6.0
+      sdk 6.0
+Load command 10
+--- Unified embedded markers ---
+@"AIMDTable"
+AIMarkdown
+AIMDBlock
+AIMDTable
+AIMDTableView
+AIModelsCacheByBase
+AITheme
+calculate
+T@"AIMDTable",&,N
+T@"AIMDTable",&,N,V_table
+web_fetch
+web_search
+--- Info.plist ---
+  "CFBundleIdentifier" => "com.local.aipadchat"
+  "CFBundleShortVersionString" => "2.3"
+  "CFBundleVersion" => "23"
+  "MinimumOSVersion" => "6.0"
+  "UIViewControllerBasedStatusBarAppearance" => 0
+
+========== 4/4 SHA256 ==========
+e7c8a993c1d6351ca5f1c35626a257311f96ddb71609c8d36680882baabd3770  LegacyGPT-3.0-CORSBypass-armv7.ipa
+d74e07a98d0169eeba0047bc1d1eda1524fa8f81e5f6b09517c762f44c0f3c57  AIPadChat-Unified-2.3-armv7.ipa
+
+ALL DONE
